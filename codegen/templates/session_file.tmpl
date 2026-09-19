@@ -1,0 +1,36 @@
+// session_file
+
+type SessionFileReadArgs struct {
+	Op   string `json:"op"`
+	Path string `json:"path"`
+}
+
+type SessionFileReadResult struct {
+	Data      string `json:"data"`
+	MimeType  string `json:"mime_type"`
+	SizeBytes int    `json:"size_bytes"`
+}
+
+type SessionFile struct {
+	Data      []byte
+	MimeType  string
+	SizeBytes int
+}
+
+// SessionFileRead reads a raster image from the current chat session.
+func SessionFileRead(path string) (SessionFile, *EnvError) {
+	args, _ := json.Marshal(SessionFileReadArgs{Op: "read", Path: path})
+	res, env := capInvoke("session_file", args)
+	if env != nil {
+		return SessionFile{}, env
+	}
+	var out SessionFileReadResult
+	if err := json.Unmarshal(res, &out); err != nil {
+		return SessionFile{}, &EnvError{Code: "decode_error", Message: "session_file response is invalid"}
+	}
+	data, err := base64.StdEncoding.DecodeString(out.Data)
+	if err != nil {
+		return SessionFile{}, &EnvError{Code: "decode_error", Message: "session_file data is invalid"}
+	}
+	return SessionFile{Data: data, MimeType: out.MimeType, SizeBytes: out.SizeBytes}, nil
+}

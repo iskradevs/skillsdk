@@ -1,0 +1,11 @@
+// delete_skill
+
+// DeleteSkill withdraws a skill the caller owns (personal owner, or org owner/
+// admin). The host enforces ownership; removal is eventual.
+func DeleteSkill(bundle string) error {
+	args, _ := json.Marshal(map[string]string{"bundle": bundle})
+	if _, env := capInvoke("delete_skill", args); env != nil {
+		return env
+	}
+	return nil
+}

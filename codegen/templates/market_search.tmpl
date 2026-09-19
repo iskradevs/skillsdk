@@ -1,0 +1,32 @@
+// market_search
+
+// MarketCard is one storefront listing returned by MarketSearch.
+type MarketCard struct {
+	Bundle          string   `json:"bundle"`
+	Name            string   `json:"name"`
+	Summary         string   `json:"summary"`
+	Category        string   `json:"category"`
+	AuthorName      string   `json:"author_name"`
+	Version         string   `json:"version"`
+	InstalledScopes []string `json:"installed_scopes"`
+}
+
+// MarketSearch queries the skill storefront (host truncates to its cap). The
+// returned note is a host advisory for the model (e.g. the search ran in a
+// degraded substring mode); empty when the search ran normally.
+func MarketSearch(query, category string) ([]MarketCard, bool, string, error) {
+	args, _ := json.Marshal(map[string]string{"query": query, "category": category})
+	res, env := capInvoke("market_search", args)
+	if env != nil {
+		return nil, false, "", env
+	}
+	var out struct {
+		Skills    []MarketCard `json:"skills"`
+		Truncated bool         `json:"truncated"`
+		Note      string       `json:"note"`
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, false, "", err
+	}
+	return out.Skills, out.Truncated, out.Note, nil
+}

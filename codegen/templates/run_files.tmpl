@@ -1,0 +1,174 @@
+// run_files
+
+type runFilesGetArgs struct {
+	Op   string `json:"op"`
+	Path string `json:"path"`
+}
+
+type runFilesGetResult struct {
+	Found bool   `json:"found"`
+	Value string `json:"value"`
+	Mime  string `json:"mime"`
+}
+
+// RunFileGet reads a file from the workspace directory of the invoking run
+// (scoped server-side to the caller's own session, never guest-controlled).
+// found=false means the path does not exist in the run's directory — not an
+// error. path is relative to the run directory root (no "..", no absolute path).
+func RunFileGet(path string) ([]byte, bool, error) {
+	args, err := json.Marshal(runFilesGetArgs{Op: "get", Path: path})
+	if err != nil {
+		return nil, false, err
+	}
+	res, env := capInvoke("run_files", args)
+	if env != nil {
+		return nil, false, env
+	}
+	var out runFilesGetResult
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, false, err
+	}
+	if !out.Found {
+		return nil, false, nil
+	}
+	data, err := base64.StdEncoding.DecodeString(out.Value)
+	if err != nil {
+		return nil, false, err
+	}
+	return data, true, nil
+}
+
+type runFilesReadChunkArgs struct {
+	Op       string `json:"op"`
+	Path     string `json:"path"`
+	Checksum string `json:"checksum"`
+	Offset   int64  `json:"offset"`
+	Limit    int    `json:"limit"`
+}
+
+type runFilesReadChunkResult struct {
+	Found          bool   `json:"found"`
+	Value          string `json:"value"`
+	Mime           string `json:"mime"`
+	TotalSize      int64  `json:"total_size"`
+	ChecksumSHA256 string `json:"checksum_sha256"`
+}
+
+// RunFileChunk is one bounded part of an immutable run-file version.
+type RunFileChunk struct {
+	Data           []byte `json:"data"`
+	Mime           string `json:"mime"`
+	Found          bool   `json:"found"`
+	TotalSize      int64  `json:"total_size"`
+	ChecksumSHA256 string `json:"checksum_sha256"`
+}
+
+// RunFileReadChunk reads at most limit bytes from the selected file version.
+// Pass the checksum returned by RunFilesList and keep it unchanged for every
+// part. A concurrent file replacement returns an error instead of mixed bytes.
+func RunFileReadChunk(path, checksum string, offset int64, limit int) (RunFileChunk, error) {
+	var chunk RunFileChunk
+	args, err := json.Marshal(runFilesReadChunkArgs{
+		Op: "read_chunk", Path: path, Checksum: checksum, Offset: offset, Limit: limit,
+	})
+	if err != nil {
+		return chunk, err
+	}
+	res, env := capInvoke("run_files", args)
+	if env != nil {
+		return chunk, env
+	}
+	var out runFilesReadChunkResult
+	if err := json.Unmarshal(res, &out); err != nil {
+		return chunk, err
+	}
+	if !out.Found {
+		return chunk, nil
+	}
+	data, err := base64.StdEncoding.DecodeString(out.Value)
+	if err != nil {
+		return chunk, err
+	}
+	return RunFileChunk{
+		Data: data, Mime: out.Mime, Found: true, TotalSize: out.TotalSize,
+		ChecksumSHA256: out.ChecksumSHA256,
+	}, nil
+}
+
+// RunFileEntry is one file of the invoking run's workspace directory
+// (op=list): metadata only, no content. Source is 'user' | 'ai' | 'skill'.
+type RunFileEntry struct {
+	Path           string `json:"path"`
+	Mime           string `json:"mime"`
+	SizeBytes      int64  `json:"size_bytes"`
+	ChecksumSHA256 string `json:"checksum_sha256"`
+	Source         string `json:"source"`
+}
+
+type runFilesListArgs struct {
+	Op string `json:"op"`
+}
+
+type runFilesListResult struct {
+	Files []RunFileEntry `json:"files"`
+}
+
+// RunFilesList lists the active files of the invoking run's workspace
+// directory (scoped server-side to the caller's own session). Use it to
+// reconcile user attachments before creating content from them.
+func RunFilesList() ([]RunFileEntry, error) {
+	args, err := json.Marshal(runFilesListArgs{Op: "list"})
+	if err != nil {
+		return nil, err
+	}
+	res, env := capInvoke("run_files", args)
+	if env != nil {
+		return nil, env
+	}
+	var out runFilesListResult
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, err
+	}
+	return out.Files, nil
+}
+
+// MemoryWriteTarget is the only Memory folder the invoking session may change.
+// MountPath is the folder's display path for messages to the user; TargetID is
+// an opaque stable folder ID (hex SHA-256) to compare with a saved checkpoint.
+type MemoryWriteTarget struct {
+	MountPath string `json:"mount_path"`
+	TargetID  string `json:"target_id"`
+}
+
+// MemoryWriteTargets is the Memory write composition of the invoking session.
+// Target is set only when WritableCount == 1. Interactive is false when the run
+// has no user input channel (scheduled or headless runs).
+type MemoryWriteTargets struct {
+	WritableCount int                `json:"writable_count"`
+	Target        *MemoryWriteTarget `json:"target,omitempty"`
+	Interactive   bool               `json:"interactive"`
+}
+
+type runFilesMemoryWriteTargetsArgs struct {
+	Op string `json:"op"`
+}
+
+// RunFilesMemoryWriteTargets reports how many Memory folders the invoking
+// session may write to, computed by the same server resolver that authorizes
+// Memory mutations. Call it before reading data that will be saved to Memory.
+// Profile and session come from the signed invocation, never from arguments.
+func RunFilesMemoryWriteTargets() (MemoryWriteTargets, error) {
+	var targets MemoryWriteTargets
+	args, err := json.Marshal(runFilesMemoryWriteTargetsArgs{Op: "memory_write_targets"})
+	if err != nil {
+		return targets, err
+	}
+	res, env := capInvoke("run_files", args)
+	if env != nil {
+		return targets, env
+	}
+	if err := json.Unmarshal(res, &targets); err != nil {
+		return MemoryWriteTargets{}, err
+	}
+	return targets, nil
+}

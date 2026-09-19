@@ -1,0 +1,118 @@
+// webhook_inbox
+
+type webhookInboxProvisionArgs struct {
+	Op         string `json:"op"`
+	HeaderName string `json:"header_name"`
+}
+
+type WebhookInboxProvisionResult struct {
+	URL    string `json:"url"`
+	Secret string `json:"secret"`
+}
+
+type webhookInboxPullArgs struct {
+	Op    string `json:"op"`
+	Limit int    `json:"limit"`
+}
+
+type WebhookInboxEvent struct {
+	ID         int64           `json:"id"`
+	Payload    json.RawMessage `json:"payload"`
+	ReceivedAt string          `json:"received_at"`
+}
+
+type WebhookInboxPullResult struct {
+	Events []WebhookInboxEvent `json:"events"`
+	More   bool                  `json:"more,omitempty"`
+}
+
+type webhookInboxAckArgs struct {
+	Op  string  `json:"op"`
+	IDs []int64 `json:"ids"`
+}
+
+type WebhookInboxAckResult struct {
+	Acked int64 `json:"acked"`
+}
+
+type webhookInboxAuthorizeDeleteArgs struct {
+	Op string `json:"op"`
+}
+
+type webhookInboxDeleteArgs struct {
+	Op string `json:"op"`
+}
+
+func WebhookInboxProvision(headerName string) (WebhookInboxProvisionResult, error) {
+	var out WebhookInboxProvisionResult
+	args, err := json.Marshal(webhookInboxProvisionArgs{Op: "provision", HeaderName: headerName})
+	if err != nil {
+		return out, err
+	}
+	res, env := capInvoke("webhook_inbox", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+func WebhookInboxPull(limit int) (WebhookInboxPullResult, error) {
+	var out WebhookInboxPullResult
+	args, err := json.Marshal(webhookInboxPullArgs{Op: "pull", Limit: limit})
+	if err != nil {
+		return out, err
+	}
+	res, env := capInvoke("webhook_inbox", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+func WebhookInboxAck(ids []int64) (WebhookInboxAckResult, error) {
+	var out WebhookInboxAckResult
+	args, err := json.Marshal(webhookInboxAckArgs{Op: "ack", IDs: ids})
+	if err != nil {
+		return out, err
+	}
+	res, env := capInvoke("webhook_inbox", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// WebhookInboxAuthorizeDelete checks whether the current profile may delete the
+// installation-scoped endpoint without mutating local state.
+func WebhookInboxAuthorizeDelete() error {
+	args, err := json.Marshal(webhookInboxAuthorizeDeleteArgs{Op: "authorize_delete"})
+	if err != nil {
+		return err
+	}
+	_, env := capInvoke("webhook_inbox", args)
+	if env != nil {
+		return env
+	}
+	return nil
+}
+
+func WebhookInboxDelete() error {
+	args, err := json.Marshal(webhookInboxDeleteArgs{Op: "delete"})
+	if err != nil {
+		return err
+	}
+	_, env := capInvoke("webhook_inbox", args)
+	if env != nil {
+		return env
+	}
+	return nil
+}

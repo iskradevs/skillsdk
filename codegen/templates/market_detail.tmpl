@@ -1,0 +1,42 @@
+// market_detail
+
+// MarketDetailTool is one tool of a storefront skill, previewed on its card.
+type MarketDetailTool struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// MarketDetailCard is the full storefront card of one bundle: the search-card
+// fields plus the tool list and the consent info the install/update form needs.
+// Every generated section is self-contained, so the shared fields are declared
+// here again instead of reusing the market_search card type.
+type MarketDetailCard struct {
+	Bundle          string             `json:"bundle"`
+	Name            string             `json:"name"`
+	Summary         string             `json:"summary"`
+	Category        string             `json:"category"`
+	AuthorName      string             `json:"author_name"`
+	Version         string             `json:"version"`
+	InstalledScopes []string           `json:"installed_scopes,omitempty"`
+	Tools           []MarketDetailTool `json:"tools,omitempty"`
+	Capabilities    []string           `json:"capabilities,omitempty"`
+	SecretSlots     []string           `json:"secret_slots,omitempty"`
+	WritableSlots   []string           `json:"writable_slots,omitempty"`
+	WritableSetHash string             `json:"writable_set_hash,omitempty"`
+}
+
+// MarketDetail fetches the storefront card of one bundle. Pass forUpdate=true to
+// preview an update_pin: the host then describes the version the pin would move
+// to, with its current writable set and hash.
+func MarketDetail(bundle string, forUpdate bool) (MarketDetailCard, error) {
+	var out MarketDetailCard
+	args, _ := json.Marshal(map[string]any{"bundle": bundle, "for_update": forUpdate})
+	res, env := capInvoke("market_detail", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

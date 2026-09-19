@@ -1,0 +1,11 @@
+// market_uninstall
+
+// MarketUninstall drops the caller's install of a storefront bundle from the
+// personal or org scope ("personal" | "org"). The host enforces the org role.
+func MarketUninstall(bundle, target string) error {
+	args, _ := json.Marshal(map[string]string{"bundle": bundle, "target": target})
+	if _, env := capInvoke("market_uninstall", args); env != nil {
+		return env
+	}
+	return nil
+}

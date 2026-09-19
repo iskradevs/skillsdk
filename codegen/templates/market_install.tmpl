@@ -1,0 +1,35 @@
+// market_install
+
+// ConsentGrant carries the confirmed writable-slot consent from the install form.
+type ConsentGrant struct {
+	Slots           []string `json:"slots"`
+	WritableSetHash string   `json:"writable_set_hash"`
+}
+
+// InstalledScenario is an author-provided scenario of the just-touched bundle.
+// Every generated section is self-contained, so set_skill_config declares its
+// own ConfiguredScenario with the same shape instead of reusing this type.
+type InstalledScenario struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// MarketInstall installs a storefront bundle into the personal or org scope.
+// The host enforces the org role and consent gates. The returned scenarios are
+// the bundle's author playbooks — offer the user to run one via scenario_load
+// when they ask to set up or explore the skill.
+func MarketInstall(bundle, target string, grant *ConsentGrant) ([]InstalledScenario, error) {
+	args, _ := json.Marshal(map[string]any{"bundle": bundle, "target": target, "grant": grant})
+	res, env := capInvoke("market_install", args)
+	if env != nil {
+		return nil, env
+	}
+	var out struct {
+		Scenarios []InstalledScenario `json:"scenarios"`
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, err
+	}
+	return out.Scenarios, nil
+}

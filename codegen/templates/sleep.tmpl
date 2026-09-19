@@ -1,0 +1,25 @@
+// sleep
+
+type SleepResult struct {
+	SleptMS  int  `json:"slept_ms"`
+	Deadline bool `json:"deadline"`
+}
+
+// Sleep pauses host-side for ms milliseconds (clamped to 30_000 by the host),
+// used to poll async provider jobs. Deadline=true means the invoke window is
+// closing — stop polling and return a partial result.
+func Sleep(ms int) (SleepResult, error) {
+	var out SleepResult
+	args, err := json.Marshal(map[string]int{"ms": ms})
+	if err != nil {
+		return out, err
+	}
+	res, env := capInvoke("sleep", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

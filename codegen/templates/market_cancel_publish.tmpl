@@ -1,0 +1,11 @@
+// market_cancel_publish
+
+// MarketCancelPublish withdraws the caller's own pending storefront request.
+// A request a moderator already decided is refused by the host.
+func MarketCancelPublish(bundle string) error {
+	args, _ := json.Marshal(map[string]string{"bundle": bundle})
+	if _, env := capInvoke("market_cancel_publish", args); env != nil {
+		return env
+	}
+	return nil
+}

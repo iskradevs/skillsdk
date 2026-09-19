@@ -1,0 +1,99 @@
+// store
+
+type StorePutArgs struct {
+	Op    string `json:"op"`
+	Path  string `json:"path"`
+	Value string `json:"value"`
+}
+
+type StoreGetArgs struct {
+	Op   string `json:"op"`
+	Path string `json:"path"`
+}
+
+type StoreGetResult struct {
+	Found bool   `json:"found"`
+	Value string `json:"value,omitempty"`
+}
+
+type StoreObject struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+type StoreListArgs struct {
+	Op     string `json:"op"`
+	Prefix string `json:"prefix,omitempty"`
+}
+
+type StoreListResult struct {
+	Objects []StoreObject `json:"objects"`
+}
+
+type StoreDeleteArgs struct {
+	Op   string `json:"op"`
+	Path string `json:"path"`
+}
+
+func StorePut(path string, value []byte) error {
+	args, err := json.Marshal(StorePutArgs{Op: "put", Path: path, Value: base64.StdEncoding.EncodeToString(value)})
+	if err != nil {
+		return err
+	}
+	_, env := capInvoke("store", args)
+	if env != nil {
+		return env
+	}
+	return nil
+}
+
+func StoreGet(path string) ([]byte, bool, error) {
+	args, err := json.Marshal(StoreGetArgs{Op: "get", Path: path})
+	if err != nil {
+		return nil, false, err
+	}
+	res, env := capInvoke("store", args)
+	if env != nil {
+		return nil, false, env
+	}
+	var out StoreGetResult
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, false, err
+	}
+	if !out.Found {
+		return nil, false, nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(out.Value)
+	if err != nil {
+		return nil, false, err
+	}
+	return raw, true, nil
+}
+
+func StoreList(prefix string) ([]StoreObject, error) {
+	args, err := json.Marshal(StoreListArgs{Op: "list", Prefix: prefix})
+	if err != nil {
+		return nil, err
+	}
+	res, env := capInvoke("store", args)
+	if env != nil {
+		return nil, env
+	}
+	var out StoreListResult
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, err
+	}
+	return out.Objects, nil
+}
+
+func StoreDelete(path string) error {
+	args, err := json.Marshal(StoreDeleteArgs{Op: "delete", Path: path})
+	if err != nil {
+		return err
+	}
+	_, env := capInvoke("store", args)
+	if env != nil {
+		return env
+	}
+	return nil
+}

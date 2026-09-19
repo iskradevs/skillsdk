@@ -1,0 +1,11 @@
+// market_delist
+
+// MarketDelist takes the caller's own listing off the storefront. Existing
+// installs keep working; the skill just stops being offered to new users.
+func MarketDelist(bundle string) error {
+	args, _ := json.Marshal(map[string]string{"bundle": bundle})
+	if _, env := capInvoke("market_delist", args); env != nil {
+		return env
+	}
+	return nil
+}

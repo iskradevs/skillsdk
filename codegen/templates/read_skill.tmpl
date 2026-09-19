@@ -1,0 +1,33 @@
+// read_skill
+
+type readSkillArgs struct {
+	Bundle string `json:"bundle"`
+}
+
+// ReadSkillResult is the current published state of a markdown skill: the
+// catalog version plus the exact description and body of that version.
+type ReadSkillResult struct {
+	Bundle      string `json:"bundle"`
+	Version     string `json:"version"`
+	Description string `json:"description"`
+	Body        string `json:"body"`
+}
+
+// ReadSkill returns the current published description, body and version of a
+// markdown skill owned by the caller. Call it before update_skill: edit the
+// returned body and pass Version back as the update's base version.
+func ReadSkill(bundle string) (ReadSkillResult, error) {
+	var out ReadSkillResult
+	args, merr := json.Marshal(readSkillArgs{Bundle: bundle})
+	if merr != nil {
+		return out, merr
+	}
+	res, env := capInvoke("read_skill", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

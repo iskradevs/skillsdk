@@ -1,0 +1,28 @@
+// market_publish
+
+// MarketPublishRequest is the moderation request the host opened for the
+// listing. State stays pending until a moderator decides; Note carries the
+// decision comment once there is one.
+type MarketPublishRequest struct {
+	ID            string `json:"id"`
+	SourceBundle  string `json:"source_bundle"`
+	SourceVersion string `json:"source_version"`
+	Kind          string `json:"kind"`
+	State         string `json:"state"`
+	Note          string `json:"note,omitempty"`
+}
+
+// MarketPublish submits a skill the caller owns to the storefront, or updates
+// its existing listing, and returns the moderation request that was opened.
+func MarketPublish(bundle, category, summary string) (MarketPublishRequest, error) {
+	var out MarketPublishRequest
+	args, _ := json.Marshal(map[string]string{"bundle": bundle, "category": category, "summary": summary})
+	res, env := capInvoke("market_publish", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

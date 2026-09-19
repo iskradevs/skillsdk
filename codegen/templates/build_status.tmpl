@@ -1,0 +1,23 @@
+// build_status
+
+// BuildView is the build state of one bundle. Detail carries the failure
+// reason and is filled only for a failed build.
+type BuildView struct {
+	State   string `json:"state"`
+	Version string `json:"version"`
+	Detail  string `json:"detail,omitempty"`
+}
+
+// BuildStatus reports the build state of a skill the caller owns.
+func BuildStatus(bundle string) (BuildView, error) {
+	var out BuildView
+	args, _ := json.Marshal(map[string]string{"bundle": bundle})
+	res, env := capInvoke("build_status", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

@@ -1,0 +1,25 @@
+// update_skill
+
+// UpdateSkillResult is the host reply after republishing a new version.
+type UpdateSkillResult struct {
+	Bundle  string `json:"bundle"`
+	Version string `json:"version"`
+	Status  string `json:"status"`
+}
+
+// UpdateSkill republishes a markdown skill's instruction (description + body) as a
+// new version. Name/bundle stay fixed. Code skills return not_text_skill.
+// baseVersion is the version the caller actually read (ReadSkill); the host
+// rejects the write with stale_version if the skill has changed since.
+func UpdateSkill(bundle, baseVersion, description, body string) (UpdateSkillResult, error) {
+	var out UpdateSkillResult
+	args, _ := json.Marshal(map[string]string{"bundle": bundle, "base_version": baseVersion, "description": description, "body": body})
+	res, env := capInvoke("update_skill", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

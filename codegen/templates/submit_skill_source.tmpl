@@ -1,0 +1,27 @@
+// submit_skill_source
+
+// SubmitSkillResult is the host reply after packaging, moderating and building a
+// code skill. Status is one of: active, rejected, build_failed, needs_human, building.
+type SubmitSkillResult struct {
+	Bundle  string `json:"bundle"`
+	Version string `json:"version"`
+	Status  string `json:"status"`
+	Detail  string `json:"detail"`
+}
+
+// SubmitSkillSource submits an authored code skill (manifest + Go source files) to
+// the moderation+build pipeline and waits for the outcome. requestedTarget is
+// "personal" or "org" (org honoured only for org owner/admin; personal otherwise).
+// Pass updateOf to republish an owned skill as a new version ("" to create).
+func SubmitSkillSource(manifestYAML string, sourceFiles map[string]string, requestedTarget, updateOf string) (SubmitSkillResult, error) {
+	var out SubmitSkillResult
+	args, _ := json.Marshal(map[string]any{"manifest_yaml": manifestYAML, "source_files": sourceFiles, "requested_target": requestedTarget, "update_of": updateOf})
+	res, env := capInvoke("submit_skill_source", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

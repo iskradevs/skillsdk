@@ -1,0 +1,21 @@
+// describe_skill_config
+
+type describeSkillConfigArgs struct {
+	Bundle string `json:"bundle"`
+}
+
+// DescribeSkillConfig returns the target skill's config schema — declared
+// settings-group param definitions, which group secrets are set (without
+// values), and top-level secret slots — as raw JSON; the caller (the model)
+// parses the shape itself.
+func DescribeSkillConfig(bundle string) (json.RawMessage, error) {
+	args, merr := json.Marshal(describeSkillConfigArgs{Bundle: bundle})
+	if merr != nil {
+		return nil, merr
+	}
+	res, env := capInvoke("describe_skill_config", args)
+	if env != nil {
+		return nil, env
+	}
+	return res, nil
+}

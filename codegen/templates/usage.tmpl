@@ -1,0 +1,77 @@
+// usage
+
+type UsageArgs struct {
+	Op                 string `json:"op"`
+	CostUSD            string `json:"cost_usd,omitempty"`
+	CostRUB            string `json:"cost_rub,omitempty"`
+	Markup             string `json:"markup,omitempty"`
+	MaxCostUSD         string `json:"max_cost_usd,omitempty"`
+	MaxCostRUB         string `json:"max_cost_rub,omitempty"`
+	QuotedBilledTokens int64  `json:"quoted_billed_tokens,omitempty"`
+}
+
+type UsageQuoteResult struct {
+	OK           bool  `json:"ok"`
+	BilledTokens int64 `json:"billed_tokens"`
+}
+
+type UsageChargeResult struct {
+	OK           bool  `json:"ok"`
+	BilledTokens int64 `json:"billed_tokens"`
+}
+
+// UsagePreflight checks privacy and billing access before paid external work.
+func UsagePreflight() *EnvError {
+	args, _ := json.Marshal(UsageArgs{Op: "preflight"})
+	_, env := capInvoke("usage", args)
+	return env
+}
+
+// UsageCharge reports the provider's exact decimal USD cost together with the
+// skill's markup and per-call cost ceiling (both from the skill's
+// admin-managed system settings group); the platform does the financial math.
+func UsageCharge(costUSD, markup, maxCostUSD string) (UsageChargeResult, *EnvError) {
+	var out UsageChargeResult
+	args, _ := json.Marshal(UsageArgs{Op: "charge", CostUSD: costUSD, Markup: markup, MaxCostUSD: maxCostUSD})
+	res, env := capInvoke("usage", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, &EnvError{Code: "decode_error", Message: "usage response is invalid"}
+	}
+	return out, nil
+}
+
+// UsageQuoteRUB calculates the upper MT charge for an exact decimal RUB cost
+// before the external provider call.
+func UsageQuoteRUB(costRUB, markup, maxCostRUB string) (UsageQuoteResult, *EnvError) {
+	var out UsageQuoteResult
+	args, _ := json.Marshal(UsageArgs{Op: "quote", CostRUB: costRUB, Markup: markup, MaxCostRUB: maxCostRUB})
+	res, env := capInvoke("usage", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, &EnvError{Code: "decode_error", Message: "usage response is invalid"}
+	}
+	return out, nil
+}
+
+// UsageChargeRUB reports a successful provider call using the same exact RUB
+// price as quote and its positive billed-token ceiling.
+func UsageChargeRUB(costRUB, markup, maxCostRUB string, quotedBilledTokens int64) (UsageChargeResult, *EnvError) {
+	var out UsageChargeResult
+	args, _ := json.Marshal(UsageArgs{
+		Op: "charge", CostRUB: costRUB, Markup: markup, MaxCostRUB: maxCostRUB,
+		QuotedBilledTokens: quotedBilledTokens,
+	})
+	res, env := capInvoke("usage", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, &EnvError{Code: "decode_error", Message: "usage response is invalid"}
+	}
+	return out, nil
+}

@@ -1,0 +1,100 @@
+// mcp_probe
+
+// MCPProbeArgs names the MCP endpoint to look at. The URL must be https with a
+// DNS host name, without credentials, query or fragment; anything else is
+// refused before a connection is opened.
+type MCPProbeArgs struct {
+	URL string `json:"url"`
+}
+
+// MCPProbeToolDescriptor is one tool the probed server advertises. InputSchema
+// is the JSON Schema of its arguments as the server published it, carried
+// through a generic decode/encode: keywords and strings arrive exactly, while
+// object key order is not kept and integers beyond 2^53 may lose precision.
+type MCPProbeToolDescriptor struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	InputSchema json.RawMessage `json:"input_schema,omitempty"`
+}
+
+// MCPProbeResourceDescriptor is one resource the probed server advertises. A
+// resource is addressed by URI and carries a media type rather than a schema.
+type MCPProbeResourceDescriptor struct {
+	URI         string `json:"uri"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	MIMEType    string `json:"mime_type,omitempty"`
+}
+
+// MCPProbePromptDescriptor is one prompt template the probed server advertises.
+type MCPProbePromptDescriptor struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// MCPProbeResult describes the server behind the probed URL: its identity, the
+// protocol version the session negotiated, and what it offers. Resources and
+// Prompts are optional parts of the protocol and stay empty for a server that
+// implements neither: a list answered with the JSON-RPC method error is
+// reported empty and the probe still succeeds. An HTTP status is a different
+// answer — it ends the session, so a gateway answering 404 or 405 to
+// resources/list makes the probe fail rather than report empty lists.
+//
+// AuthRequired reports a hub that refused the unauthenticated session with HTTP
+// 401. WWWAuthenticate then carries that answer's challenge, which names the
+// authorization server the hub expects — the value to act on when choosing the
+// auth block of a skill for this endpoint. Whatever the unauthenticated session
+// had already read survives that challenge, so an auth_required result is worth
+// reading rather than discarding: ServerName, ServerVersion and ProtocolVersion
+// are filled when the refusal came after the session was initialized, and Tools
+// is filled when it came after tools/list. Resources and Prompts are always
+// empty on an auth_required result, because a partial listing of an optional
+// part of the protocol could not be told apart from one the server does not
+// implement.
+type MCPProbeResult struct {
+	ServerName      string                       `json:"server_name,omitempty"`
+	ServerVersion   string                       `json:"server_version,omitempty"`
+	ProtocolVersion string                       `json:"protocol_version,omitempty"`
+	Tools           []MCPProbeToolDescriptor     `json:"tools"`
+	Resources       []MCPProbeResourceDescriptor `json:"resources"`
+	Prompts         []MCPProbePromptDescriptor   `json:"prompts"`
+	AuthRequired    bool                         `json:"auth_required,omitempty"`
+	WWWAuthenticate string                       `json:"www_authenticate,omitempty"`
+}
+
+// MCPProbe reports what the MCP server at args.URL offers: it opens one short
+// session and reads tools/list, resources/list and prompts/list. Everything it
+// does is read-only, it sends no credential, and it reads one page of each
+// list — the full tool set of a server a skill already names is read by
+// MCPListTools instead.
+//
+// A failure is an *EnvError whose Code classifies it:
+//   - request, checked before any network I/O: bad_request (malformed args, or
+//     a URL that is not https with a DNS host), mcp_arguments_too_large,
+//     capability_forbidden (this bundle is not on the reconnaissance
+//     allowlist);
+//   - transport: host_not_allowed (the URL resolves to a disallowed address),
+//     mcp_redirect_refused, mcp_timeout, mcp_response_too_large,
+//     mcp_request_limit_exceeded, mcp_upstream_unavailable (the server is
+//     unreachable), mcp_protocol_error;
+//   - remote server: mcp_forbidden, mcp_rate_limited, mcp_upstream_error
+//     (another HTTP error status), mcp_rpc_error (a JSON-RPC error answering
+//     tools/list).
+//
+// A server that requires authorization is NOT a failure: it answers with
+// AuthRequired set, so the challenge can be read as data.
+func MCPProbe(args MCPProbeArgs) (MCPProbeResult, error) {
+	var out MCPProbeResult
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return out, err
+	}
+	res, env := capInvoke("mcp_probe", raw)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

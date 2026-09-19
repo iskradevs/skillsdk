@@ -1,0 +1,31 @@
+// list_submissions
+
+// SubmissionView is one build/moderation submission visible to the caller.
+// Scope is "personal" or "org": an org owner/admin also sees submissions of
+// other members, so a cancel form must show whose submission it is. Note is
+// filled only for a rejected one.
+type SubmissionView struct {
+	ID      string `json:"id"`
+	Bundle  string `json:"bundle"`
+	Version string `json:"version"`
+	State   string `json:"state"`
+	Scope   string `json:"scope"`
+	Note    string `json:"note,omitempty"`
+	CanHide bool   `json:"can_hide"`
+}
+
+// ListSubmissions returns the caller's submissions (own ones, plus the org ones
+// their role may see).
+func ListSubmissions() ([]SubmissionView, error) {
+	res, env := capInvoke("list_submissions", []byte(`{}`))
+	if env != nil {
+		return nil, env
+	}
+	var out struct {
+		Submissions []SubmissionView `json:"submissions"`
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, err
+	}
+	return out.Submissions, nil
+}

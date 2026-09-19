@@ -1,0 +1,47 @@
+// list_skills
+
+// SkillSummary is one skill the caller can manage, returned by ListSkills.
+// CanEdit/EditBlocker are the server's authoritative verdict on manage_skills
+// intent=update; Version comes from the catalog (registry).
+type SkillSummary struct {
+	Bundle       string   `json:"bundle"`
+	Name         string   `json:"name"`
+	Level        string   `json:"level"`
+	Mode         string   `json:"mode"`
+	AllowedModes []string `json:"allowed_modes"`
+	IsAuthor     bool     `json:"is_author"`
+	Version      string   `json:"version"`
+	CanEdit      bool     `json:"can_edit"`
+	EditBlocker  string   `json:"edit_blocker,omitempty"`
+}
+
+// RecentSubmission is a caller's submission still on its way to the catalog.
+type RecentSubmission struct {
+	ID      string `json:"id"`
+	Bundle  string `json:"bundle"`
+	Version string `json:"version"`
+	State   string `json:"state"`
+	Scope   string `json:"scope"`
+	Note    string `json:"note,omitempty"`
+}
+
+// ListSkillsResult is the full list_skills payload. SubmissionsStatus is "ok"
+// when RecentSubmissions was checked and "unavailable" otherwise.
+type ListSkillsResult struct {
+	Skills            []SkillSummary     `json:"skills"`
+	RecentSubmissions []RecentSubmission `json:"recent_submissions"`
+	SubmissionsStatus string             `json:"submissions_status"`
+}
+
+// ListSkills returns the skills visible to the caller and in-flight publications.
+func ListSkills() (ListSkillsResult, error) {
+	res, env := capInvoke("list_skills", []byte(`{}`))
+	if env != nil {
+		return ListSkillsResult{}, env
+	}
+	var out ListSkillsResult
+	if err := json.Unmarshal(res, &out); err != nil {
+		return ListSkillsResult{}, err
+	}
+	return out, nil
+}

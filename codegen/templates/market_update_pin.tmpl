@@ -1,0 +1,21 @@
+// market_update_pin
+
+// UpdatePinConsentGrant carries the confirmed writable-slot consent from the
+// update form. It mirrors the install grant under its own name because every
+// generated section is self-contained: a shape two capabilities need is
+// declared twice rather than shared across sections.
+type UpdatePinConsentGrant struct {
+	Slots           []string `json:"slots"`
+	WritableSetHash string   `json:"writable_set_hash"`
+}
+
+// MarketUpdatePin moves an installed bundle to the newest published version in
+// the personal or org scope. A widened writable set makes the host demand a
+// fresh grant (consent_required) before the pin moves.
+func MarketUpdatePin(bundle, target string, grant *UpdatePinConsentGrant) error {
+	args, _ := json.Marshal(map[string]any{"bundle": bundle, "target": target, "grant": grant})
+	if _, env := capInvoke("market_update_pin", args); env != nil {
+		return env
+	}
+	return nil
+}

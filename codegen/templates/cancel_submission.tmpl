@@ -1,0 +1,19 @@
+// cancel_submission
+
+// CancelSubmission cancels a queued submission by id and returns the state the
+// host settled it in. A submission the build worker or a moderator has already
+// moved on returns a conflict error: re-read the list and decide again.
+func CancelSubmission(id string) (string, error) {
+	args, _ := json.Marshal(map[string]string{"id": id})
+	res, env := capInvoke("cancel_submission", args)
+	if env != nil {
+		return "", env
+	}
+	var out struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return "", err
+	}
+	return out.State, nil
+}

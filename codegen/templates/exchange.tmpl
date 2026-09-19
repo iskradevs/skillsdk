@@ -1,0 +1,65 @@
+// exchange
+
+// ExchangeAttachment is one outgoing file of a send op. DataB64 carries the
+// file's bytes base64-encoded — the same shape fetch_attachment returns, so a
+// file just downloaded from a mailbox can be handed straight back to a send.
+// The host validates name, type and size before anything reaches the network:
+// at most 10 files, 3 MiB each, 10 MiB per message.
+type ExchangeAttachment struct {
+	Filename string `json:"filename"`
+	MIME     string `json:"mime,omitempty"`
+	DataB64  string `json:"data_b64"`
+}
+
+// ExchangeArgs is the single argument envelope for every op of the exchange
+// capability (Microsoft Exchange mailbox access over EWS, resolved host-side
+// from the settings group named by the tool's conn_from config; credentials
+// never reach the guest). Unused fields stay zero and are omitted on the wire.
+// Op values: check | list_folders | list_messages | search | read_message |
+// fetch_attachment | set_flags | move | delete | send | calendar_list_events |
+// calendar_get_event | calendar_create_event | calendar_update_event |
+// calendar_delete_event.
+type ExchangeArgs struct {
+	Op          string   `json:"op"`
+	Folder      string   `json:"folder,omitempty"`
+	ID          string   `json:"id,omitempty"`
+	IDs         []string `json:"ids,omitempty"`
+	Part        int      `json:"part,omitempty"`
+	Limit       int      `json:"limit,omitempty"`
+	Offset      int      `json:"offset,omitempty"`
+	UnreadOnly  bool     `json:"unread_only,omitempty"`
+	From        string   `json:"from,omitempty"`
+	Text        string   `json:"text,omitempty"`
+	Since       string   `json:"since,omitempty"`
+	Before      string   `json:"before,omitempty"`
+	To          []string `json:"to,omitempty"`
+	Cc          []string `json:"cc,omitempty"`
+	Subject     string   `json:"subject,omitempty"`
+	Body        string   `json:"body,omitempty"`
+	InReplyToID string   `json:"in_reply_to_id,omitempty"`
+	ToFolder    string   `json:"to_folder,omitempty"`
+	Seen        *bool    `json:"seen,omitempty"`
+	Attachments []ExchangeAttachment `json:"attachments,omitempty"`
+	Start       string   `json:"start,omitempty"`
+	End         string   `json:"end,omitempty"`
+	Location    string   `json:"location,omitempty"`
+	Attendees   []string `json:"attendees,omitempty"`
+	AllDay      bool     `json:"all_day,omitempty"`
+}
+
+// Exchange invokes one op of the exchange capability and returns the raw
+// result JSON for the guest to decode into its own op-specific shape. Expected
+// EnvError codes include exchange_not_configured (settings group not filled
+// in), auth_failed, connection_failed, folder_not_found, message_not_found,
+// event_not_found, attachment_too_large, send_failed.
+func Exchange(args ExchangeArgs) (json.RawMessage, error) {
+	payload, err := json.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+	res, env := capInvoke("exchange", payload)
+	if env != nil {
+		return nil, env
+	}
+	return res, nil
+}

@@ -1,0 +1,42 @@
+// create_skill
+
+// CreateSkillSpec is the draft a guest submits to publish a new Iskra skill. The
+// host (capbackend create_skill capability) enforces target/role/slug on the
+// server; RequestedTarget ("personal"|"org") is honoured only for org
+// admins/owners. See docs/plans/2026-07-01-skill-god-design.md §3.2.
+type CreateSkillSpec struct {
+	Name            string `json:"name"`
+	Description     string `json:"description"`
+	Body            string `json:"body"`
+	RequestedTarget string `json:"requested_target"`
+}
+
+// CreateSkillResult is the host reply after a successful publish: the namespaced
+// bundle id, its semver version, the resulting lifecycle status and an optional
+// advisory Detail note (e.g. a cross-scope namesake warning).
+type CreateSkillResult struct {
+	Bundle  string `json:"bundle"`
+	Version string `json:"version"`
+	Status  string `json:"status"`
+	Detail  string `json:"detail"`
+}
+
+// CreateSkill publishes a new skill on behalf of the caller. The host restricts
+// this capability to the skill-god bundle (fail-closed guard) and enforces the
+// target scope, so a rejected call returns an EnvError. On success it returns the
+// namespaced bundle id, its version and the lifecycle status.
+func CreateSkill(spec CreateSkillSpec) (CreateSkillResult, error) {
+	var out CreateSkillResult
+	args, err := json.Marshal(spec)
+	if err != nil {
+		return out, err
+	}
+	res, env := capInvoke("create_skill", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

@@ -1,0 +1,11 @@
+// hide_submission
+
+// HideSubmission removes one owned terminal submission from the caller's
+// viewer-local lists. Re-read submissions before selecting the stable id.
+func HideSubmission(id string) error {
+	args, _ := json.Marshal(map[string]string{"id": id})
+	if _, env := capInvoke("hide_submission", args); env != nil {
+		return env
+	}
+	return nil
+}

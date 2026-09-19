@@ -1,0 +1,86 @@
+// http_probe
+
+// HTTPProbeArgs names one HTTPS URL to look at, plus the two choices a probe
+// offers. The URL must be https, without credentials in it, on port 443;
+// anything else is refused before a connection is opened.
+//
+// Method is empty (meaning GET) or one of "GET", "HEAD", "OPTIONS". Accept is
+// empty (meaning "*/*") or one of "application/json", "text/html", "*/*".
+//
+// There is deliberately no request-body field and no header field: a probe
+// looks at an endpoint, it never writes to one and it never carries a
+// credential.
+type HTTPProbeArgs struct {
+	URL    string `json:"url"`
+	Method string `json:"method,omitempty"`
+	Accept string `json:"accept,omitempty"`
+}
+
+// HTTPProbeResult is the RAW answer, which is the point of this capability: the
+// response as the server wrote it, not an extraction of readable text from it.
+// Reading a swagger.json, a /.well-known/ document or the challenge of a 401
+// needs the bytes.
+//
+// One transformation happens on the way, and it is the one an author wants: the
+// transport asks for gzip on its own and decodes a gzipped answer, so Body
+// carries the decompressed document. Content-Encoding and Content-Length
+// describe the compressed form the server sent, so both are dropped from the
+// answer — read a Content-Length that is present as the server's claim about
+// its own answer, not as the length of what you received.
+//
+// Body carries the bytes when they are valid UTF-8 and BodyB64 carries them
+// base64-encoded otherwise, so a binary answer survives intact. Truncated says
+// the answer was longer than the 16 KiB of body a probe reads and what you have
+// is a prefix. Headers carries the allowlisted response headers under their
+// standard names, each copied whole: the envelope is therefore that body plus
+// at most the 64 KiB of response headers the probe accepts at all. ContentType
+// and Location repeat the two of them an author reaches for on every probe.
+//
+// A redirect is an answer rather than a step: Status is the 3xx and Location is
+// where it points, and nothing was requested there.
+type HTTPProbeResult struct {
+	Status      int               `json:"status"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	ContentType string            `json:"content_type,omitempty"`
+	Location    string            `json:"location,omitempty"`
+	Body        string            `json:"body,omitempty"`
+	BodyB64     string            `json:"body_b64,omitempty"`
+	Truncated   bool              `json:"truncated,omitempty"`
+}
+
+// BodyBytes returns the answer's bytes from whichever field carries them, so a
+// caller reads one thing instead of branching on the encoding.
+func (r HTTPProbeResult) BodyBytes() ([]byte, error) {
+	if r.BodyB64 != "" {
+		return base64.StdEncoding.DecodeString(r.BodyB64)
+	}
+	return []byte(r.Body), nil
+}
+
+// HTTPProbe performs one read-only request to args.URL and returns the raw
+// response. It sends no credential and no header of the caller's choosing, it
+// follows no redirect, and any status — including 401 and 404 — is a result
+// rather than a failure, because the status is what reconnaissance is after.
+//
+// A failure is an *EnvError whose Code classifies it:
+//   - request, checked before any network I/O: bad_request (malformed args, an
+//     unknown field, a method or accept outside their enumerations, or a URL
+//     that is not https on port 443 without userinfo), capability_forbidden
+//     (this bundle is not on the reconnaissance allowlist);
+//   - transport: host_not_allowed (the URL resolves to a disallowed address),
+//     upstream_timeout, http_request_failed.
+func HTTPProbe(args HTTPProbeArgs) (HTTPProbeResult, error) {
+	var out HTTPProbeResult
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return out, err
+	}
+	res, env := capInvoke("http_probe", raw)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

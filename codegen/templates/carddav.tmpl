@@ -1,0 +1,69 @@
+// carddav
+
+// Carddav contact fields preserve multiple ordered values. Patch indexes refer
+// to the displayed ETag snapshot; nil leaves a field unchanged, an explicit empty
+// value clears it. New values omit Index. Credentials remain host-side.
+type CarddavName struct {
+	Family     string `json:"family"`
+	Given      string `json:"given"`
+	Additional string `json:"additional"`
+	Prefix     string `json:"prefix"`
+	Suffix     string `json:"suffix"`
+}
+
+type CarddavValue struct {
+	Value string   `json:"value"`
+	Types []string `json:"types,omitempty"`
+}
+
+type CarddavContactInput struct {
+	FullName     string         `json:"full_name"`
+	Name         *CarddavName   `json:"name,omitempty"`
+	Organization []string       `json:"organization,omitempty"`
+	Title        string         `json:"title,omitempty"`
+	Birthday     string         `json:"birthday,omitempty"`
+	Note         string         `json:"note,omitempty"`
+	Emails       []CarddavValue `json:"emails,omitempty"`
+	Phones       []CarddavValue `json:"phones,omitempty"`
+}
+
+type CarddavValuePatch struct {
+	Index  *int      `json:"index,omitempty"`
+	Value  *string   `json:"value,omitempty"`
+	Types  *[]string `json:"types,omitempty"`
+	Delete bool      `json:"delete,omitempty"`
+}
+
+type CarddavContactPatch struct {
+	FullName     *string             `json:"full_name,omitempty"`
+	Name         *CarddavName        `json:"name,omitempty"`
+	Organization *[]string           `json:"organization,omitempty"`
+	Title        *string             `json:"title,omitempty"`
+	Birthday     *string             `json:"birthday,omitempty"`
+	Note         *string             `json:"note,omitempty"`
+	Emails       []CarddavValuePatch `json:"emails,omitempty"`
+	Phones       []CarddavValuePatch `json:"phones,omitempty"`
+}
+
+type CarddavArgs struct {
+	Op                            string               `json:"op"`
+	ID                            string               `json:"id,omitempty"`
+	BookID                        string               `json:"book_id,omitempty"`
+	Query                         string               `json:"query,omitempty"`
+	Limit                         int                  `json:"limit,omitempty"`
+	RequestID                     string               `json:"request_id,omitempty"`
+	Contact                       *CarddavContactInput `json:"contact,omitempty"`
+	Patch                         *CarddavContactPatch `json:"patch,omitempty"`
+	ExpectedConnectionFingerprint string               `json:"expected_connection_fingerprint,omitempty"`
+}
+// Carddav invokes check, list_address_books, search_contacts, get_contact,
+// create_contact, update_contact or delete_contact. Writes require the fingerprint
+// returned by check and a book/contact ID from the current connection. Create also
+// requires a stable request_id. After conflict, read again and obtain confirmation.
+func Carddav(args CarddavArgs) (json.RawMessage, error) {
+ payload, err := json.Marshal(args)
+ if err != nil { return nil, err }
+ res, env := capInvoke("carddav", payload)
+ if env != nil { return nil, env }
+ return res, nil
+}

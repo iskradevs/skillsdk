@@ -1,0 +1,14 @@
+// set_skill_mode
+
+// SetSkillMode sets the activation mode of a skill for the current profile:
+// "off" (not invocable at all), "explicit" (slash-command only) or "auto"
+// (slash + automatic attachment + background). Switching a skill on may
+// return an EnvError pointing to the /skills panel when secrets or consent
+// are required.
+func SetSkillMode(bundle, mode string) error {
+	args, _ := json.Marshal(map[string]any{"bundle": bundle, "mode": mode})
+	if _, env := capInvoke("set_skill_mode", args); env != nil {
+		return env
+	}
+	return nil
+}

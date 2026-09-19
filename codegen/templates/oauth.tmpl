@@ -1,0 +1,103 @@
+// oauth
+
+type oauthProviderArgs struct {
+	Op       string `json:"op"`
+	Provider string `json:"provider"`
+}
+
+type oauthConnectResult struct {
+	URL string `json:"url"`
+}
+
+// OAuthTokenResult is a short-lived access token for a connected provider.
+// The refresh token and client secret never reach guest code.
+type OAuthTokenResult struct {
+	AccessToken string `json:"access_token"`
+	ExpiresIn   int    `json:"expires_in"`
+}
+
+// OAuthConnectURL asks the platform for a provider authorize URL to show the
+// user (e.g. via a request_input link component). The returned URL is built
+// server-side from operator config; the guest only names the provider.
+func OAuthConnectURL(provider string) (string, error) {
+	args, err := json.Marshal(oauthProviderArgs{Op: "connect_url", Provider: provider})
+	if err != nil {
+		return "", err
+	}
+	res, env := capInvoke("oauth", args)
+	if env != nil {
+		return "", env
+	}
+	var out oauthConnectResult
+	if err := json.Unmarshal(res, &out); err != nil {
+		return "", err
+	}
+	return out.URL, nil
+}
+
+// OAuthToken returns a fresh access token for the connected provider. The
+// platform refreshes it server-side from the stored refresh token.
+func OAuthToken(provider string) (OAuthTokenResult, error) {
+	var out OAuthTokenResult
+	args, err := json.Marshal(oauthProviderArgs{Op: "token", Provider: provider})
+	if err != nil {
+		return out, err
+	}
+	res, env := capInvoke("oauth", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+type oauthCheckArgs struct {
+	Op                 string `json:"op"`
+	Provider           string `json:"provider"`
+	ExpectedConnection string `json:"expected_connection,omitempty"`
+}
+
+// OAuthConnection is the connection state of a provider for the calling
+// profile and skill install. ConnectionID identifies the connected external
+// account: it changes on reconnect, not on token refresh. No token is included.
+type OAuthConnection struct {
+	Connected    bool   `json:"connected"`
+	ConnectionID string `json:"connection_id"`
+}
+
+// OAuthCheckConnection reports whether the provider is connected without
+// issuing or refreshing a token, so it also works for providers whose token is
+// host-only. A non-empty expectedConnection (a ConnectionID seen earlier in the
+// same operation) that no longer matches fails with oauth_connection_changed.
+func OAuthCheckConnection(provider, expectedConnection string) (OAuthConnection, error) {
+	var out OAuthConnection
+	args, err := json.Marshal(oauthCheckArgs{Op: "check_connection", Provider: provider, ExpectedConnection: expectedConnection})
+	if err != nil {
+		return out, err
+	}
+	res, env := capInvoke("oauth", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// OAuthDisconnect removes the stored grant of this profile and skill install
+// on the platform; a pending connect link stops working. It does not revoke
+// the permission in the provider account. Disconnecting a provider that is not
+// connected succeeds.
+func OAuthDisconnect(provider string) error {
+	args, err := json.Marshal(oauthProviderArgs{Op: "disconnect", Provider: provider})
+	if err != nil {
+		return err
+	}
+	if _, env := capInvoke("oauth", args); env != nil {
+		return env
+	}
+	return nil
+}

@@ -1,0 +1,44 @@
+// market_author_status
+
+// MarketAuthorListing is the caller's own storefront listing, in any status.
+type MarketAuthorListing struct {
+	Bundle   string `json:"bundle"`
+	Version  string `json:"version,omitempty"`
+	Status   string `json:"status"`
+	Category string `json:"category"`
+	Summary  string `json:"summary"`
+}
+
+// MarketAuthorRequest is the latest publish/update request of the author. It
+// repeats the market_publish shape under its own name because every generated
+// section is self-contained (no cross-section type references).
+type MarketAuthorRequest struct {
+	ID            string `json:"id"`
+	SourceBundle  string `json:"source_bundle"`
+	SourceVersion string `json:"source_version"`
+	Kind          string `json:"kind"`
+	State         string `json:"state"`
+	Note          string `json:"note,omitempty"`
+}
+
+// MarketAuthorState is the author's view of one bundle. Both fields are nil
+// when the skill has never been offered to the storefront.
+type MarketAuthorState struct {
+	Listing *MarketAuthorListing `json:"listing,omitempty"`
+	Request *MarketAuthorRequest `json:"request,omitempty"`
+}
+
+// MarketAuthorStatus reports the storefront state of a skill the caller owns:
+// its listing and its latest moderation request.
+func MarketAuthorStatus(bundle string) (MarketAuthorState, error) {
+	var out MarketAuthorState
+	args, _ := json.Marshal(map[string]string{"bundle": bundle})
+	res, env := capInvoke("market_author_status", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

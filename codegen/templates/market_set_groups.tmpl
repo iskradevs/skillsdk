@@ -1,0 +1,19 @@
+// market_set_groups
+
+// MarketSetGroups restricts an org-installed bundle to the named org groups and
+// returns the groups the host resolved (an empty list opens it to the whole
+// org). Org-only: a private profile is refused.
+func MarketSetGroups(bundle string, groups []string) ([]string, error) {
+	args, _ := json.Marshal(map[string]any{"bundle": bundle, "groups": groups})
+	res, env := capInvoke("market_set_groups", args)
+	if env != nil {
+		return nil, env
+	}
+	var out struct {
+		Groups []string `json:"groups"`
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, err
+	}
+	return out.Groups, nil
+}

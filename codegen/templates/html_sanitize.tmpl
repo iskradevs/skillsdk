@@ -1,0 +1,36 @@
+// html_sanitize
+
+// SanitizeRemoved reports one construct the host sanitizer dropped, so the
+// guest can tell the user what disappeared from the letter.
+type SanitizeRemoved struct {
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// SanitizeHTMLResult mirrors the html_sanitize provider's output.
+type SanitizeHTMLResult struct {
+	HTML    string            `json:"html"`
+	Removed []SanitizeRemoved `json:"removed,omitempty"`
+}
+
+// SanitizeHTML filters markup down to the host's email profile: script and
+// framing elements, event handlers and executable URL schemes are removed,
+// while tables, inline styles, <style>, VML and Outlook conditional branches
+// are preserved. The guest cannot do this itself — a TinyGo bundle carries no
+// HTML parser — so the decision lives on the host.
+func SanitizeHTML(html string) (SanitizeHTMLResult, error) {
+	var out SanitizeHTMLResult
+	args, err := json.Marshal(map[string]string{"html": html, "profile": "email"})
+	if err != nil {
+		return out, err
+	}
+	res, env := capInvoke("html_sanitize", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

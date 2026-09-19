@@ -1,0 +1,24 @@
+// author_init
+
+// AuthorInitResult carries the SDK payload (and, for an update, the current
+// source) the agent needs to author a code skill.
+type AuthorInitResult struct {
+	SDK             string            `json:"sdk"`
+	CurrentManifest string            `json:"current_manifest,omitempty"`
+	CurrentFiles    map[string]string `json:"current_files,omitempty"`
+}
+
+// AuthorInit primes the agent's context with the code-skill SDK. Pass updateOf to
+// also fetch the current source of an owned skill for editing ("" to create new).
+func AuthorInit(updateOf string) (AuthorInitResult, error) {
+	var out AuthorInitResult
+	args, _ := json.Marshal(map[string]string{"update_of": updateOf})
+	res, env := capInvoke("author_init", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

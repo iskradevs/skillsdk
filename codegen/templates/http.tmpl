@@ -1,0 +1,59 @@
+// http
+
+type HTTPRequest struct {
+	Method  string            `json:"method"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    string            `json:"body,omitempty"`
+	// BodyB64 carries the exact request bytes, base64-encoded: the request-side
+	// mirror of HTTPResponse.BodyB64. Body is a Go string and must be valid
+	// UTF-8, so binary payloads (multipart/form-data carrying a file) cannot go
+	// through it. Set it with SetBodyBytes rather than encoding by hand.
+	// Body and BodyB64 are mutually exclusive; the host rejects both at once.
+	BodyB64 string `json:"body_b64,omitempty"`
+}
+
+// SetBodyBytes puts exact bytes into the request, choosing the field the host
+// can carry them in. Use it for binary payloads instead of assigning Body.
+func (r *HTTPRequest) SetBodyBytes(b []byte) {
+	r.Body = ""
+	r.BodyB64 = base64.StdEncoding.EncodeToString(b)
+}
+
+type HTTPResponse struct {
+	Status  int               `json:"status"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    string            `json:"body,omitempty"`
+	// BodyB64 carries the exact response bytes, base64-encoded, whenever the
+	// raw body is not valid UTF-8 (binary downloads: PDFs, images, ...): Body
+	// alone loses non-UTF-8 bytes to json.Marshal's U+FFFD substitution on the
+	// host side. Empty for text/JSON responses. Use BodyBytes() rather than
+	// Body directly when the response may be binary.
+	BodyB64    string   `json:"body_b64"`
+	SetCookies []string `json:"set_cookies"`
+}
+
+// BodyBytes returns the exact response bytes: BodyB64 (populated only when
+// the raw body was not valid UTF-8) takes precedence over Body.
+func (r HTTPResponse) BodyBytes() ([]byte, error) {
+	if r.BodyB64 != "" {
+		return base64.StdEncoding.DecodeString(r.BodyB64)
+	}
+	return []byte(r.Body), nil
+}
+
+func HTTP(in HTTPRequest) (HTTPResponse, error) {
+	var out HTTPResponse
+	args, err := json.Marshal(in)
+	if err != nil {
+		return out, err
+	}
+	res, env := capInvoke("http", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
