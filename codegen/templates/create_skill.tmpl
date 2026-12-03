@@ -3,11 +3,19 @@
 // CreateSkillSpec is the draft a guest submits to publish a new Iskra skill. The
 // host (capbackend create_skill capability) enforces target/role/slug on the
 // server; RequestedTarget ("personal"|"org") is honoured only for org
-// admins/owners. See docs/plans/2026-07-01-skill-god-design.md §3.2.
+// admins/owners, and a personal profile always gets a personal skill. Name is
+// the technical latin slug of the bundle; Title is the human-readable skill name
+// in the user's language that chat invokes with "/" (one line, at most 80
+// runes; the host rejects a violation with the bad_title error code). Readme is
+// the skill's README.md; the host checks it against the README template and
+// rejects a violation with a readme_* error code. See
+// docs/plans/2026-07-01-skill-god-design.md §3.2.
 type CreateSkillSpec struct {
 	Name            string `json:"name"`
+	Title           string `json:"title,omitempty"`
 	Description     string `json:"description"`
 	Body            string `json:"body"`
+	Readme          string `json:"readme,omitempty"`
 	RequestedTarget string `json:"requested_target"`
 }
 
@@ -19,6 +27,38 @@ type CreateSkillResult struct {
 	Version string `json:"version"`
 	Status  string `json:"status"`
 	Detail  string `json:"detail"`
+}
+
+// CreateSkillPreview tells the guest whether the caller has a publish level to
+// choose. PersonalOnly is true only in a personal profile whose account has no
+// live organization profiles: the skill can be created personal only. It is
+// false in an organization profile and for an account with organizations. The
+// host decides from the signed identity and IAM and never lists organizations.
+type CreateSkillPreview struct {
+	PersonalOnly bool `json:"personal_only"`
+}
+
+type createSkillPreviewArgs struct {
+	Preview bool `json:"preview"`
+}
+
+// PreviewCreateSkill asks the host which publish levels apply to the caller
+// without creating anything. A failed check returns an EnvError: treat it as
+// unknown, not as "no organizations".
+func PreviewCreateSkill() (CreateSkillPreview, error) {
+	var out CreateSkillPreview
+	args, err := json.Marshal(createSkillPreviewArgs{Preview: true})
+	if err != nil {
+		return out, err
+	}
+	res, env := capInvoke("create_skill", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 // CreateSkill publishes a new skill on behalf of the caller. The host restricts

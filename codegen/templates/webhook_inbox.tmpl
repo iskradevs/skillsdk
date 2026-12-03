@@ -1,5 +1,25 @@
 // webhook_inbox
 
+type webhookInboxDescribeArgs struct {
+	Op string `json:"op"`
+}
+
+type WebhookInboxDescribeResult struct {
+	URL string `json:"url"`
+}
+
+// WebhookInboxDescribe reads the current endpoint URL without rotating its secret
+// or changing queued events. It returns not_provisioned if the endpoint is absent.
+func WebhookInboxDescribe() (WebhookInboxDescribeResult, error) {
+	var out WebhookInboxDescribeResult
+	args, err := json.Marshal(webhookInboxDescribeArgs{Op: "describe"})
+	if err != nil { return out, err }
+	res, env := capInvoke("webhook_inbox", args)
+	if env != nil { return out, env }
+	if err := json.Unmarshal(res, &out); err != nil { return out, err }
+	return out, nil
+}
+
 type webhookInboxProvisionArgs struct {
 	Op         string `json:"op"`
 	HeaderName string `json:"header_name"`

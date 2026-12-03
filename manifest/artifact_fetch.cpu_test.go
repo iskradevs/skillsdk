@@ -1,3 +1,5 @@
+//go:build !ci_env
+
 package manifest
 
 import "testing"

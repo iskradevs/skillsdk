@@ -3,15 +3,18 @@
 // SubmissionView is one build/moderation submission visible to the caller.
 // Scope is "personal" or "org": an org owner/admin also sees submissions of
 // other members, so a cancel form must show whose submission it is. Note is
-// filled only for a rejected one.
+// filled only for a rejected one. Status and Explanation are the lifecycle
+// status of the submission and what it means for the agent.
 type SubmissionView struct {
 	ID      string `json:"id"`
 	Bundle  string `json:"bundle"`
 	Version string `json:"version"`
-	State   string `json:"state"`
-	Scope   string `json:"scope"`
-	Note    string `json:"note,omitempty"`
-	CanHide bool   `json:"can_hide"`
+	State       string `json:"state"`
+	Status      string `json:"status"`
+	Explanation string `json:"explanation"`
+	Scope       string `json:"scope"`
+	Note        string `json:"note,omitempty"`
+	CanHide     bool   `json:"can_hide"`
 }
 
 // ListSubmissions returns the caller's submissions (own ones, plus the org ones

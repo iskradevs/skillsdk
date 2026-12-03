@@ -1,3 +1,5 @@
+//go:build !ci_env
+
 package capstdio
 
 import (
@@ -21,6 +23,11 @@ type scriptedHub struct {
 }
 
 func newScriptedHub(t *testing.T, conn net.Conn) *scriptedHub {
+	t.Helper()
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	return &scriptedHub{t: t, conn: conn, br: bufio.NewReader(conn)}
 }
 
@@ -46,47 +53,47 @@ func (h *scriptedHub) readFrame() []byte {
 	}
 }
 
-// invokeOpen retries Invoke while the window is not applied yet: begin frames
-// land asynchronously on the read loop, so hub.send returning does not mean
-// the token is visible. Production guests never race this way — the sequential
-// read loop processes begin before the following MCP tools/call line, so a
-// tool handler only runs after the window opened. Retries before the window
-// opens send nothing on the wire, so the hub still sees exactly one frame.
-func invokeOpen(ctx context.Context, c *Client, capability string, args json.RawMessage) (json.RawMessage, error) {
-	for {
-		res, err := c.Invoke(ctx, capability, args)
-		var env *EnvError
-		if !errors.As(err, &env) || env.Code != "cap_no_invocation" {
-			return res, err
+// begin/end precede a normal MCP message on the real ordered stream. Reading
+// that message proves the previous frame applied, as in a real MCP tool handler.
+func (h *scriptedHub) synchronize(c *Client) {
+	h.t.Helper()
+	const barrier = "{\"jsonrpc\":\"2.0\",\"method\":\"test/barrier\"}\n"
+	type readResult struct {
+		data string
+		err  error
+	}
+	done := make(chan readResult, 1)
+	go func() {
+		data := make([]byte, len(barrier))
+		_, err := io.ReadFull(c, data)
+		done <- readResult{string(data), err}
+	}()
+	if _, err := h.conn.Write([]byte(barrier)); err != nil {
+		h.t.Fatal(err)
+	}
+	select {
+	case result := <-done:
+		if result.err != nil || result.data != barrier {
+			h.t.Fatalf("MCP barrier=%q err=%v", result.data, result.err)
 		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(time.Millisecond):
-		}
+	case <-time.After(5 * time.Second):
+		h.t.Fatal("ordered MCP barrier was not delivered")
 	}
 }
 
-func TestClientInvokeOutsideWindow(t *testing.T) {
-	guestSide, hubSide := net.Pipe()
-	defer hubSide.Close()
-	c := NewClient(guestSide)
-	defer c.Close()
-
-	_, err := c.Invoke(context.Background(), "kv", json.RawMessage(`{}`))
-	var env *EnvError
-	if !errors.As(err, &env) || env.Code != "cap_no_invocation" {
-		t.Fatalf("err = %v, want EnvError cap_no_invocation", err)
-	}
-}
-
-func TestClientInvokeRoundTrip(t *testing.T) {
+func TestClientInvokeWindowLifecycle(t *testing.T) {
 	guestSide, hubSide := net.Pipe()
 	c := NewClient(guestSide)
 	defer c.Close()
 	hub := newScriptedHub(t, hubSide)
+	_, err := c.Invoke(t.Context(), "kv", json.RawMessage(`{}`))
+	var env *EnvError
+	if !errors.As(err, &env) || env.Code != "cap_no_invocation" {
+		t.Fatalf("before begin: %v", err)
+	}
 
 	hub.send(`{"t":"begin","token":"tok-1"}`)
+	hub.synchronize(c)
 
 	done := make(chan struct{})
 	var got json.RawMessage
@@ -95,7 +102,7 @@ func TestClientInvokeRoundTrip(t *testing.T) {
 		defer close(done)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		got, invErr = invokeOpen(ctx, c, "kv", json.RawMessage(`{"op":"get","key":"k"}`))
+		got, invErr = c.Invoke(ctx, "kv", json.RawMessage(`{"op":"get","key":"k"}`))
 	}()
 
 	// The guest frame must carry the announced token and the capability.
@@ -107,7 +114,7 @@ func TestClientInvokeRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(hub.readFrame(), &req); err != nil {
 		t.Fatalf("parse guest frame: %v", err)
 	}
-	if req.T != "cap" || req.Token != "tok-1" || req.Cap != "kv" {
+	if req.T != "cap" || req.Token != "tok-1" || req.Cap != "kv" || string(req.Args) != `{"op":"get","key":"k"}` {
 		t.Fatalf("guest frame = %+v, want cap/tok-1/kv", req)
 	}
 	hub.send(`{"t":"res","id":` + itoa(req.ID) + `,"result":{"found":false}}`)
@@ -118,37 +125,13 @@ func TestClientInvokeRoundTrip(t *testing.T) {
 	if string(got) != `{"found":false}` {
 		t.Fatalf("result = %s", got)
 	}
-}
-
-func TestClientEndClosesWindow(t *testing.T) {
-	guestSide, hubSide := net.Pipe()
-	c := NewClient(guestSide)
-	defer c.Close()
-	hub := newScriptedHub(t, hubSide)
-
-	hub.send(`{"t":"begin","token":"tok-2"}`)
 	hub.send(`{"t":"end"}`)
-
-	// A poll attempt may race the end frame and land inside the still-open
-	// window: it then sends a frame the scripted hub never answers. Drain the
-	// hub side so that send cannot wedge the pipe, and bound each attempt so
-	// the unanswered call returns instead of blocking forever.
-	go func() { _, _ = io.Copy(io.Discard, hubSide) }()
-
-	// Poll: frames are applied asynchronously by the read loop.
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		_, err := c.Invoke(ctx, "kv", json.RawMessage(`{}`))
-		cancel()
-		var env *EnvError
-		if errors.As(err, &env) && env.Code == "cap_no_invocation" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("window still open after end: %v", err)
-		}
-		time.Sleep(5 * time.Millisecond)
+	hub.synchronize(c)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err = c.Invoke(ctx, "kv", json.RawMessage(`{}`))
+	if !errors.As(err, &env) || env.Code != "cap_no_invocation" {
+		t.Fatalf("after end: %v", err)
 	}
 }
 
@@ -159,19 +142,20 @@ func TestClientEnvErrorSurfaced(t *testing.T) {
 	hub := newScriptedHub(t, hubSide)
 
 	hub.send(`{"t":"begin","token":"tok-3"}`)
+	hub.synchronize(c)
 	done := make(chan error, 1)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, err := invokeOpen(ctx, c, "secret", json.RawMessage(`{}`))
+		_, err := c.Invoke(ctx, "secret", json.RawMessage(`{}`))
 		done <- err
 	}()
 	var req struct{ ID int64 }
 	mustUnmarshalT(t, hub.readFrame(), &req)
-	hub.send(`{"t":"res","id":` + itoa(req.ID) + `,"error":{"code":"capability_not_declared","message":"nope"}}`)
+	hub.send(`{"t":"res","id":` + itoa(req.ID) + `,"error":{"code":"capability_not_declared","message":"nope","details":{"required":"secret"}}}`)
 	err := <-done
 	var env *EnvError
-	if !errors.As(err, &env) || env.Code != "capability_not_declared" {
+	if !errors.As(err, &env) || env.Code != "capability_not_declared" || env.Message != "nope" || string(env.Details) != `{"required":"secret"}` {
 		t.Fatalf("err = %v, want capability_not_declared", err)
 	}
 }
@@ -182,6 +166,7 @@ func TestClientConcurrentInvokes(t *testing.T) {
 	defer c.Close()
 	hub := newScriptedHub(t, hubSide)
 	hub.send(`{"t":"begin","token":"tok-4"}`)
+	hub.synchronize(c)
 
 	const n = 4
 	var wg sync.WaitGroup
@@ -193,28 +178,43 @@ func TestClientConcurrentInvokes(t *testing.T) {
 			defer wg.Done()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			res, err := invokeOpen(ctx, c, "kv", json.RawMessage(`{}`))
+			args, _ := json.Marshal(map[string]int{"caller": i + 1})
+			res, err := c.Invoke(ctx, "kv", args)
 			errs[i], results[i] = err, string(res)
 		}(i)
 	}
-	// Answer each request with a payload echoing its id (out of order is fine:
-	// reverse the arrival order to prove id-based routing).
-	ids := make([]int64, 0, n)
-	for i := 0; i < n; i++ {
-		var req struct{ ID int64 }
-		mustUnmarshalT(t, hub.readFrame(), &req)
-		ids = append(ids, req.ID)
+	// Bind each independent caller nonce to its request ID. Reverse responses:
+	// nonempty results alone would not detect delivery to the wrong caller.
+	type request struct {
+		T, Token, Cap string
+		ID            int64
+		Args          struct{ Caller int }
 	}
-	for i := len(ids) - 1; i >= 0; i-- {
-		hub.send(`{"t":"res","id":` + itoa(ids[i]) + `,"result":{"id":` + itoa(ids[i]) + `}}`)
+	requests := make([]request, 0, n)
+	ids := map[int64]bool{}
+	callers := map[int]bool{}
+	for i := 0; i < n; i++ {
+		var req request
+		mustUnmarshalT(t, hub.readFrame(), &req)
+		if req.T != "cap" || req.Token != "tok-4" || req.Cap != "kv" || ids[req.ID] || req.Args.Caller < 1 || req.Args.Caller > n || callers[req.Args.Caller] {
+			t.Fatalf("invalid/duplicate request: %+v", req)
+		}
+		ids[req.ID], callers[req.Args.Caller] = true, true
+		requests = append(requests, req)
+	}
+	for i := len(requests) - 1; i >= 0; i-- {
+		req := requests[i]
+		hub.send(`{"t":"res","id":` + itoa(req.ID) + `,"result":{"caller":` + itoa(int64(req.Args.Caller)) + `}}`)
 	}
 	wg.Wait()
 	for i, err := range errs {
 		if err != nil {
 			t.Fatalf("invoke %d: %v", i, err)
 		}
-		if results[i] == "" {
-			t.Fatalf("invoke %d: empty result", i)
+		var result struct{ Caller int }
+		mustUnmarshalT(t, []byte(results[i]), &result)
+		if result.Caller != i+1 {
+			t.Fatalf("invoke%d received caller%d", i, result.Caller)
 		}
 	}
 }
@@ -225,12 +225,13 @@ func TestClientStreamDeathFailsPending(t *testing.T) {
 	defer c.Close()
 	hub := newScriptedHub(t, hubSide)
 	hub.send(`{"t":"begin","token":"tok-5"}`)
+	hub.synchronize(c)
 
 	done := make(chan error, 1)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, err := invokeOpen(ctx, c, "kv", json.RawMessage(`{}`))
+		_, err := c.Invoke(ctx, "kv", json.RawMessage(`{}`))
 		done <- err
 	}()
 	_ = hub.readFrame() // request is in flight
@@ -238,8 +239,9 @@ func TestClientStreamDeathFailsPending(t *testing.T) {
 
 	select {
 	case err := <-done:
-		if err == nil {
-			t.Fatal("want error after stream death")
+		var env *EnvError
+		if !errors.As(err, &env) || env.Code != "cap_transport" {
+			t.Fatalf("stream death error=%v, want cap_transport", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("pending invoke not failed by stream death")

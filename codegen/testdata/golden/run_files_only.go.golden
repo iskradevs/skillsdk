@@ -262,3 +262,38 @@ func RunFilesMemoryWriteTargets() (MemoryWriteTargets, error) {
 	}
 	return targets, nil
 }
+
+// RunFilesPrefixResult names the skill's private prefix in the session
+// workspace: the directory where the artifact capability stores this skill's
+// files. Path is relative to the workspace root (the form run_files takes),
+// WorkspacePath is the absolute form the agent sees. Both end with "/".
+type RunFilesPrefixResult struct {
+	Path          string `json:"path"`
+	WorkspacePath string `json:"workspace_path"`
+}
+
+type runFilesPrefixArgs struct {
+	Op string `json:"op"`
+}
+
+// RunFilesPrefix reports where this skill's own files live, without writing
+// anything. The prefix follows the bundle the call was issued for, so a copied
+// or transferred skill gets its own directory — never build it from the
+// skill's name in code. Use it to read back or recognise files the skill wrote
+// in an earlier call; the path of a file written in this call comes from
+// ArtifactPutWithResult.
+func RunFilesPrefix() (RunFilesPrefixResult, error) {
+	var out RunFilesPrefixResult
+	args, err := json.Marshal(runFilesPrefixArgs{Op: "prefix"})
+	if err != nil {
+		return out, err
+	}
+	res, env := capInvoke("run_files", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return RunFilesPrefixResult{}, err
+	}
+	return out, nil
+}

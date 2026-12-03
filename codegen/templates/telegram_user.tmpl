@@ -1,0 +1,9 @@
+// telegram_user
+
+// TelegramUser invokes an account operation through the native host.
+// The host retains the session and handles authentication and file bytes.
+func TelegramUser(args json.RawMessage) (json.RawMessage, error) {
+ result, env := capInvoke("telegram_user", args)
+ if env != nil { return nil, env }
+ return result, nil
+}

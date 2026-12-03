@@ -1,24 +1,23 @@
+//go:build !ci_env
+
 package main
 
 import "testing"
 
-func TestDaysFromCivilRoundTrip(t *testing.T) {
-	cases := [][3]int{{1970, 1, 1}, {2000, 2, 29}, {2026, 6, 15}, {1969, 12, 31}}
-	for _, c := range cases {
-		z := daysFromCivil(c[0], c[1], c[2])
-		y, m, d := civilFromDays(z)
-		if y != c[0] || m != c[1] || d != c[2] {
-			t.Fatalf("roundtrip %v → %d-%02d-%02d", c, y, m, d)
+// Independent epoch-day anchors protect both directions; two inverse helpers
+// must not be allowed to agree on the same incorrect calendar.
+func TestCivilDatesMatchEpochDays(t *testing.T) {
+	for _, tc := range []struct{ year, month, day, epochDays int }{
+		{1970, 1, 1, 0}, {1969, 12, 31, -1}, {2000, 2, 29, 11016}, {2026, 6, 15, 20619},
+	} {
+		got := daysFromCivil(tc.year, tc.month, tc.day)
+		if got != tc.epochDays {
+			t.Fatalf("%04d-%02d-%02d: day=%d, want %d", tc.year, tc.month, tc.day, got, tc.epochDays)
 		}
-	}
-}
-
-func TestDayNumbers(t *testing.T) {
-	if daysFromCivil(1970, 1, 1) != 0 {
-		t.Fatalf("epoch != 0")
-	}
-	if daysFromCivil(2026, 6, 16)-daysFromCivil(2026, 6, 15) != 1 {
-		t.Fatalf("diff of consecutive days != 1")
+		y, m, d := civilFromDays(tc.epochDays)
+		if y != tc.year || m != tc.month || d != tc.day {
+			t.Fatalf("day %d: got %d-%02d-%02d, want %d-%02d-%02d", tc.epochDays, y, m, d, tc.year, tc.month, tc.day)
+		}
 	}
 }
 

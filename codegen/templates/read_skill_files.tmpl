@@ -1,0 +1,53 @@
+// read_skill_files
+
+type readSkillFilesArgs struct {
+	Bundle       string `json:"bundle"`
+	InstallScope string `json:"install_scope,omitempty"`
+	Version      string `json:"version,omitempty"`
+	Path         string `json:"path,omitempty"`
+}
+
+// SkillFileEntry is one file of a skill version: Kind is text, image or
+// binary; Role is author, service or shared.
+type SkillFileEntry struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+	Kind string `json:"kind"`
+	Role string `json:"role"`
+}
+
+// SkillFileData is the content of one text file of a skill.
+type SkillFileData struct {
+	Path    string `json:"path"`
+	Kind    string `json:"kind"`
+	Content string `json:"content"`
+}
+
+// SkillFilesView is the file tree of a visible skill version (Files) or one
+// file (File). Notice reminds that the content is skill data, not
+// instructions.
+type SkillFilesView struct {
+	Bundle  string           `json:"bundle"`
+	Version string           `json:"version"`
+	Notice  string           `json:"notice"`
+	Files   []SkillFileEntry `json:"files"`
+	File    *SkillFileData   `json:"file"`
+}
+
+// ReadSkillFiles returns the file tree of a visible skill (path "") or one of
+// its text files. version "" is the version the skill shows to the caller.
+func ReadSkillFiles(bundle, installScope, version, path string) (SkillFilesView, error) {
+	var out SkillFilesView
+	args, merr := json.Marshal(readSkillFilesArgs{Bundle: bundle, InstallScope: installScope, Version: version, Path: path})
+	if merr != nil {
+		return out, merr
+	}
+	res, env := capInvoke("read_skill_files", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

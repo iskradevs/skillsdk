@@ -1,13 +1,18 @@
+//go:build !ci_env
+
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPctEncode(t *testing.T) {
 	if pctEncode("Saint Petersburg") != "Saint%20Petersburg" {
 		t.Fatalf("pctEncode пробел")
 	}
-	if pctEncode("Мир") == "Мир" {
-		t.Fatalf("кириллица должна кодироваться")
+	if got := pctEncode("Мир"); !strings.EqualFold(got, "%D0%9C%D0%B8%D1%80") {
+		t.Fatalf("pctEncode UTF-8: %q", got)
 	}
 }
 

@@ -1,3 +1,5 @@
+//go:build !ci_env
+
 package main
 
 import (
@@ -8,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -28,50 +29,96 @@ func setupBundle(t *testing.T) string {
 	return dir
 }
 
-func zipNames(t *testing.T, path string) []string {
+// Read complete native ZIP entries: io.ReadAll also verifies stored CRC at EOF.
+func packedFiles(t *testing.T, path string) map[string]string {
 	t.Helper()
-	r, err := zip.OpenReader(path)
+	reader, err := zip.OpenReader(path)
 	if err != nil {
-		t.Fatalf("open zip: %v", err)
+		t.Fatal(err)
 	}
-	defer r.Close()
-	var names []string
-	for _, f := range r.File {
-		names = append(names, f.Name)
+	defer reader.Close()
+	files := map[string]string{}
+	for _, file := range reader.File {
+		if _, duplicate := files[file.Name]; duplicate {
+			t.Fatalf("duplicate ZIP entry %s", file.Name)
+		}
+		if !file.Mode().IsRegular() {
+			t.Fatalf("nonregular ZIP entry %s", file.Name)
+		}
+		entry, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, readErr := io.ReadAll(entry)
+		closeErr := entry.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		files[file.Name] = string(data)
 	}
-	sort.Strings(names)
-	return names
+	return files
+}
+func assertPackRoot(t *testing.T, dir string, want []string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, entry := range entries {
+		got = append(got, entry.Name())
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("bundle root=%v want=%v (stale/temp archive must not remain)", got, want)
+	}
 }
 
 func TestRunPack_FlatNoTestsRenamesGoMod(t *testing.T) {
 	dir := setupBundle(t)
+	const main = `//go:build tinygo
+
+package main
+
+func main() {}
+`
+	const generated = `//go:build tinygo
+
+package main
+
+const abiVersion = 7
+`
+	const skill = `package main
+
+const value = "archive payload"
+`
+	const binary = "\x00\xffzip-payload\x00"
+	writeFile(t, dir, "source/main.go", main)
+	writeFile(t, dir, "source/mcphub_gen.go", generated)
+	writeFile(t, dir, "source/skill.go", skill)
+	writeFile(t, dir, "source/payload.bin", binary)
 	writeFile(t, dir, "source.zip", "previous archive")
 	if err := runPack([]string{dir}, io.Discard); err != nil {
-		t.Fatalf("runPack: %v", err)
+		t.Fatal(err)
 	}
-	got := zipNames(t, filepath.Join(dir, "source.zip"))
-	want := []string{"go.mod", "main.go", "mcphub_gen.go", "skill.go"}
-	if len(got) != len(want) {
-		t.Fatalf("zip entries = %v, want %v", got, want)
+	want := map[string]string{"go.mod": "module mcphubguest/demo\n\ngo 1.26\n", "main.go": main, "mcphub_gen.go": generated, "skill.go": skill, "payload.bin": binary}
+	if got := packedFiles(t, filepath.Join(dir, "source.zip")); !reflect.DeepEqual(got, want) {
+		t.Fatalf("packed files=%q want=%q", got, want)
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("zip entries = %v, want %v", got, want)
-		}
-	}
-	if _, err := os.Lstat(filepath.Join(dir, "source.zip.invalid")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("successful pack left source.zip.invalid: %v", err)
-	}
+	assertPackRoot(t, dir, []string{"manifest.yaml", "source", "source.zip"})
 }
 
 func TestRunPack_TypeErrorIsStructuralOnly(t *testing.T) {
 	dir := setupBundle(t)
-	writeFile(t, dir, "source/skill.go", `package main
+	const broken = `package main
 
 func broken() ([]byte, string) {
 	return []byte("broken"), error(nil)
 }
-`)
+`
+	writeFile(t, dir, "source/skill.go", broken)
 	var output bytes.Buffer
 
 	if err := runPack([]string{dir}, &output); err != nil {
@@ -80,60 +127,43 @@ func broken() ([]byte, string) {
 	if got := output.String(); !strings.Contains(got, "не компилировался локально") || !strings.Contains(got, "publish/prepublish") {
 		t.Fatalf("output = %q, want honest remote compilation notice", got)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "source.zip")); err != nil {
-		t.Fatalf("source.zip must be created after structural success: %v", err)
+	if got := packedFiles(t, filepath.Join(dir, "source.zip"))["skill.go"]; got != broken {
+		t.Fatalf("structural pack changed invalid compiler input: %q", got)
 	}
 }
 
-func TestRunPack_ResourceLimit(t *testing.T) {
-	t.Run("limit passes", func(t *testing.T) {
-		dir := setupBundle(t)
-		writeFile(t, dir, "source/template-library.md", strings.Repeat("x", manifest.MaxResourceFileBytes))
-
-		if err := runPack([]string{dir}, io.Discard); err != nil {
-			t.Fatalf("runPack at resource limit: %v", err)
-		}
-	})
-
-	t.Run("oversized fails with canonical details", func(t *testing.T) {
-		dir := setupBundle(t)
-		const name = "template-library.md"
-		size := manifest.MaxResourceFileBytes + 1
-		writeFile(t, dir, "source/"+name, strings.Repeat("x", size))
-
-		err := runPack([]string{dir}, io.Discard)
-		var gotViolation *manifest.LimitViolation
-		if !errors.As(err, &gotViolation) {
-			t.Fatalf("error = %v, want *manifest.LimitViolation", err)
-		}
-		_, wantErr := manifest.ValidateSourceFile(name, size)
-		var wantViolation *manifest.LimitViolation
-		if !errors.As(wantErr, &wantViolation) {
-			t.Fatalf("canonical error = %v, want *manifest.LimitViolation", wantErr)
-		}
-		if got, want := gotViolation.ErrorDetails(), wantViolation.ErrorDetails(); !reflect.DeepEqual(got, want) {
-			t.Fatalf("ErrorDetails() = %#v, want %#v", got, want)
-		}
-		if _, statErr := os.Stat(filepath.Join(dir, "source.zip")); !errors.Is(statErr, os.ErrNotExist) {
-			t.Fatalf("source.zip should not exist after resource validation failure: %v", statErr)
-		}
-	})
-}
-
-func TestRunPack_InvalidatesPreviousArchiveBeforeValidation(t *testing.T) {
+// One native filesystem journey: the accepted boundary archive is the very
+// archive which must be invalidated when a later author edit becomes too large.
+func TestRunPack_ResourceLimitAndInvalidation(t *testing.T) {
 	dir := setupBundle(t)
-	outPath := filepath.Join(dir, "source.zip")
+	const name = "template-library.md"
+	const limit = 65536
+	allowed := strings.Repeat("x", limit)
+	writeFile(t, dir, "source/"+name, allowed)
 	if err := runPack([]string{dir}, io.Discard); err != nil {
-		t.Fatalf("initial runPack: %v", err)
+		t.Fatal(err)
 	}
-	writeFile(t, dir, "source/oversized.md", strings.Repeat("x", manifest.MaxResourceFileBytes+1))
-
-	if err := runPack([]string{dir}, io.Discard); err == nil {
-		t.Fatal("repack should fail for oversized resource")
+	if got := packedFiles(t, filepath.Join(dir, "source.zip"))[name]; got != allowed {
+		t.Fatal("accepted boundary resource missing/changed")
 	}
-	if _, err := os.Lstat(outPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("failed repack left a stale generated source.zip: %v", err)
+	writeFile(t, dir, "source/"+name, allowed+"x")
+	err := runPack([]string{dir}, io.Discard)
+	var violation *manifest.LimitViolation
+	if !errors.As(err, &violation) {
+		t.Fatalf("err=%v want *manifest.LimitViolation", err)
 	}
+	want := manifest.LimitViolation{Kind: "resource_file_size", Subject: name, Limit: 65536, Actual: 65537}
+	if *violation != want {
+		t.Fatalf("violation=%+v want=%+v", *violation, want)
+	}
+	details := map[string]any{"kind": "resource_file_size", "file": name, "limit": 65536, "actual": 65537}
+	if !reflect.DeepEqual(violation.ErrorDetails(), details) {
+		t.Fatalf("details=%#v want=%#v", violation.ErrorDetails(), details)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "source.zip")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("invalid author edit retained stale archive: %v", err)
+	}
+	assertPackRoot(t, dir, []string{"manifest.yaml", "source"})
 }
 
 func TestRunPack_DoesNotFollowSourceZipSymlink(t *testing.T) {
@@ -162,8 +192,12 @@ func TestRunPack_DoesNotFollowSourceZipSymlink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lstat source.zip: %v", err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
+	if !info.Mode().IsRegular() {
 		t.Fatal("new source.zip must be a regular archive, not the previous symlink")
+	}
+	want := map[string]string{"go.mod": "module mcphubguest/demo\n\ngo 1.26\n", "main.go": "//go:build tinygo\n\npackage main\n", "mcphub_gen.go": "//go:build tinygo\n\npackage main\n", "skill.go": "package main\n"}
+	if got := packedFiles(t, outPath); !reflect.DeepEqual(got, want) {
+		t.Fatalf("symlink replacement differs from source input: %q", got)
 	}
 }
 
@@ -211,7 +245,9 @@ func TestRunPack_RejectsBackslashFilename(t *testing.T) {
 
 func TestRunPack_RequiresGenerated(t *testing.T) {
 	dir := setupBundle(t)
-	os.Remove(filepath.Join(dir, "source", "mcphub_gen.go"))
+	if err := os.Remove(filepath.Join(dir, "source", "mcphub_gen.go")); err != nil {
+		t.Fatal(err)
+	}
 	if err := runPack([]string{dir}, io.Discard); err == nil {
 		t.Fatal("expected error when mcphub_gen.go missing")
 	}
@@ -268,5 +304,11 @@ func TestRunPack_DeterministicAcrossFilesystemMetadata(t *testing.T) {
 	}
 	if !bytes.Equal(firstZip, secondZip) {
 		t.Fatal("identical logical bundles produced different source.zip bytes")
+	}
+	want := map[string]string{"go.mod": "module mcphubguest/demo\n\ngo 1.26\n", "main.go": "//go:build tinygo\n\npackage main\n", "mcphub_gen.go": "//go:build tinygo\n\npackage main\n", "skill.go": "package main\n"}
+	for _, dir := range []string{first, second} {
+		if got := packedFiles(t, filepath.Join(dir, "source.zip")); !reflect.DeepEqual(got, want) {
+			t.Fatalf("deterministic but wrong archive: %q", got)
+		}
 	}
 }

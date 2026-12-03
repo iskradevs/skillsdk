@@ -5,12 +5,15 @@ type readSkillArgs struct {
 }
 
 // ReadSkillResult is the current published state of a markdown skill: the
-// catalog version plus the exact description and body of that version.
+// catalog version plus the exact description, body and README.md ("" when the
+// skill has none) of that version. Body is "" when the skill keeps its
+// instructions in several files: those are edited on the skill page.
 type ReadSkillResult struct {
 	Bundle      string `json:"bundle"`
 	Version     string `json:"version"`
 	Description string `json:"description"`
 	Body        string `json:"body"`
+	Readme      string `json:"readme"`
 }
 
 // ReadSkill returns the current published description, body and version of a

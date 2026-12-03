@@ -93,11 +93,14 @@ func capInvoke(capName string, args []byte) (json.RawMessage, *EnvError) {
 // JSON object arguments. The endpoint, MCP session and access token stay on
 // the host: the guest never supplies or sees them. Op selects the operation and
 // is set by the wrapper that performs it — MCPCall leaves it empty, which the
-// host reads as the tool call. ExpectedConnection is the ConnectionID returned
-// by an earlier call of the same operation; if the user has since connected
-// another account the call fails with oauth_connection_changed instead of
-// mixing data of two accounts. It applies with auth kind oauth, the one kind
-// where an external account exists and can be swapped.
+// host reads as the tool call. ExpectedConnection binds the call to the
+// identity it was authorized for, so a credential the user replaced meanwhile
+// cannot execute it. With auth kind oauth it is the ConnectionID an earlier
+// call of the same operation returned, and a changed account fails with
+// oauth_connection_changed. With auth kind bearer it is the fingerprint of
+// the slot value the guest holds — hex(sha256("iskra-mcp-bearer-v1\x00" +
+// value)) — and a replaced key fails with mcp_connection_changed; the host
+// checks it before the request and again after the result arrived.
 type MCPCallArgs struct {
 	Op                 string          `json:"op,omitempty"`
 	Tool               string          `json:"tool"`
@@ -111,8 +114,9 @@ type MCPCallArgs struct {
 // text) arrive exactly; unknown top-level fields are dropped, object key order
 // is not kept and integers beyond 2^53 may lose precision.
 type MCPCallResult struct {
-	ConnectionID string          `json:"connection_id"`
-	Result       json.RawMessage `json:"result"`
+	TransportOrigin string          `json:"transport_origin,omitempty"`
+	ConnectionID    string          `json:"connection_id"`
+	Result          json.RawMessage `json:"result"`
 }
 
 // MCPToolDescriptor is one tool the remote MCP server advertises. Allowed says
@@ -135,9 +139,10 @@ type MCPToolDescriptor struct {
 // request budget of one call, or the tools read did not fit the result
 // envelope.
 type MCPListToolsResult struct {
-	ConnectionID string              `json:"connection_id"`
-	Tools        []MCPToolDescriptor `json:"tools"`
-	Truncated    bool                `json:"truncated,omitempty"`
+	TransportOrigin string              `json:"transport_origin,omitempty"`
+	ConnectionID    string              `json:"connection_id"`
+	Tools           []MCPToolDescriptor `json:"tools"`
+	Truncated       bool                `json:"truncated,omitempty"`
 }
 
 // MCPListTools reads the tool set of the remote MCP server named by this tool's
@@ -172,7 +177,9 @@ func MCPListTools() (MCPListToolsResult, error) {
 //   - key of auth kind bearer: mcp_not_configured again, this time because the
 //     skill's own secret slot holds no value yet. The message names the slot;
 //     the way on is to ask the user to fill the key in, which is what a first
-//     run of a bearer skill usually meets;
+//     run of a bearer skill usually meets; mcp_connection_changed when the
+//     call carries an ExpectedConnection the slot value no longer matches
+//     (the user replaced the key; restart the operation);
 //   - access grant from the platform OAuth backend: oauth_not_connected,
 //     oauth_revoked, oauth_connection_changed (another account was connected;
 //     restart the operation), oauth_install_updated (the skill install was

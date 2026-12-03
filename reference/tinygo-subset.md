@@ -9,18 +9,24 @@
 
 ## Тулчейн
 
-**TinyGo 0.41.1** — первая ветка 0.41.x, собранная на Go 1.26.
+**TinyGo 0.44.0** — серверный компилятор, используемый с Go 1.27.4.
 
-Строка `tinygo-0.41.1` задаётся в поле `source.toolchain` манифеста и является
-частью ключа кеша сборки: смена тулчейна инвалидирует все ранее собранные
-артефакты.
+Строка `tinygo-0.44.0` задаётся в поле `source.toolchain` манифеста и является
+частью ключа кеша сборки: новая версия компилятора даёт отдельный ключ при
+следующей сборке исходников. Уже опубликованный WASM продолжает исполняться.
+При подаче исходников из чата SkillFactory выставляет текущий toolchain;
+загрузку архива с другим `source.toolchain` платформа отклоняет до создания
+заявки и называет нужную версию. При прямой подаче в MCPHub
+задайте `source.toolchain: tinygo-0.44.0`: native-сборка проверяет точное
+совпадение компилятора, для Docker оператор выбирает соответствующий образ.
+Guest `go.mod` сохраняет `go 1.26`, это версия языка исходников.
 
 ---
 
 ## Флаги сборки (заморожены)
 
 ```
-tinygo build -o out.wasm -target=wasm-unknown -buildmode=c-shared -scheduler=none .
+GOEXPERIMENT=nojsonv2 tinygo build -o out.wasm -target=wasm-unknown -buildmode=c-shared -scheduler=none .
 ```
 
 | Флаг                       | Пояснение |
@@ -33,6 +39,12 @@ tinygo build -o out.wasm -target=wasm-unknown -buildmode=c-shared -scheduler=non
 перегенерации низкоуровневых runtime-фикстур. Этот fixture-only флаг не входит
 в server publish/prepublish command.
 
+Сервер задаёт `GOEXPERIMENT=nojsonv2` для native и Docker сборок. Go 1.27
+по умолчанию включает jsonv2 даже для модулей `go 1.26`; это окружение сохраняет
+совместимую с TinyGo реализацию `encoding/json`. Для операторского smoke
+используйте TinyGo 0.44.0 с Go 1.27.4 в PATH; `embeddedpack/build.sh` и
+`testdata/build-fixtures.sh` выставляют эту переменную сами.
+
 ---
 
 ## Инварианты гостя
@@ -43,7 +55,8 @@ tinygo build -o out.wasm -target=wasm-unknown -buildmode=c-shared -scheduler=non
   только через `cap_call`. Прямой доступ к ОС недоступен по конструкции.
 - **Per-call инстанс.** Свежий экземпляр модуля создаётся на каждый вызов и
   уничтожается после возврата `handle`. Ручной `free` в Phase 1 не требуется.
-- **Квоты.** `timeout_s` — принудительный execution budget; у интерактивного
+- **Квоты.** `timeout_s` — принудительный execution budget, отсчёт начинается
+  после подготовки вызова хабом (компиляции модуля); у интерактивного
   навыка он паузится на время `request_input`. `interaction_timeout_s` — общий
   бюджет ожидания форм. `memory_mb` должен быть ≤ 4096 (ограничение wazero).
 
@@ -77,6 +90,13 @@ tinygo build -o out.wasm -target=wasm-unknown -buildmode=c-shared -scheduler=non
 - Базовые типы, слайсы, `map[string]string`, `map[string]json.RawMessage` — работают.
 - Форматирование (`fmt.Sprintf` и базовые операции) — работает.
 - Стандартные алгоритмы и математика — как правило работают; проверяйте на конкретных случаях.
+- `math`: с `-target=wasm-unknown` TinyGo 0.43 заменяет `math.Sin`, `math.Cos`,
+  `math.Asin`, `math.Atan` и `math.Sinh` вызовами libm, а libm в этой цели нет:
+  сборка падает при компоновке с `undefined symbol: sin` и подобными. Хостовый
+  `go test` этого не видит. Используйте функции на чистом Go: `math.Sincos`,
+  `math.Exp`, `math.Log`, `math.Sqrt`, `math.Pow`, `math.Hypot`, либо перенесите
+  нужную функцию из `src/math` Go (лицензия BSD). Пример в репозитории платформы —
+  `services/skillfactory/embeddedpack/testdata/2gis-shared/source/trig.go`.
 
 ---
 
@@ -136,9 +156,10 @@ mcphub gen --manifest manifest.yaml --out <dir>
 установите `MCPHUB_WASM_MODE=interpreter` — в режиме интерпретатора
 `WithCloseOnContextDone` форсирует проверку cancel.
 
-### Производительность (Phase 1)
+### Производительность
 
-Phase 1 запускает **один свежий `wazero` runtime + `CompileModule` на каждый вызов**
-(полная изоляция, максимальная простота). На darwin/arm64: ~58 мс в режиме compiler
-против ~8 мс в интерпретаторе для echo+capcall; разница обусловлена JIT-компиляцией.
-Кеш скомпилированных модулей по digest — плановая оптимизация (H3b+, `pool.go`).
+Каждый вызов исполняется в **своём свежем `wazero` runtime** (полная изоляция): модуль
+декодируется и проверяется заново. Машинный код недавно вызванных модулей хаб держит в
+памяти процесса (до 64 МиБ wasm, вытесняется давно не использованный), поэтому
+компилирует только первый вызов после старта хаба, новой версии или вытеснения.
+`timeout_s` отсчитывается после подготовки вызова.

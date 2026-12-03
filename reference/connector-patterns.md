@@ -326,18 +326,26 @@ if v.Status == "ok" {
 }
 ```
 
-Платформа проверяет это на границе capability, не доверяя аргументу тула:
-`capbackend.handleOpenSecretsUI` сверяет **подписанный** `cl.Bundle` вызывающего
-навыка с запрошенным `bundle` и разрешает открыть чужую форму только
-`skill-god`, а любому обычному бандлу — только свою же (`bundleID` сравнивает
-имя целиком, без версии и без префиксного совпадения):
+Платформа решает это на границе capability, не доверяя аргументу тула:
+адресата формы `capbackend.handleOpenSecretsUI` берёт из **подписанного**
+`cl.Bundle` вызывающего навыка. Аргумент `bundle` обязателен по формату
+вызова, но у обычного бандла адресата не выбирает и причиной отказа не
+служит; чужую форму открывает только `skill-god`:
 
 ```go
-if bundleID(cl.Bundle) != "skill-god" && bundleID(a.Bundle) != bundleID(cl.Bundle) {
-	respond(envelope{Error: &capError{Code: "forbidden", Message: "capability restricted"}})
-	return
+func secretsFormTarget(cl Claims, named string) string {
+	if isSkillGod(cl) {
+		return bundleID(named)
+	}
+	return bundleID(cl.Bundle)
 }
 ```
+
+Поэтому `bundleSelf` может быть коротким именем из манифеста. Платформа
+исполняет навык под другим именем — с префиксом владельца после загрузки
+(`p.<профиль>.<имя>`, `t.<орг>.<имя>`), под именем копии, после передачи в
+организацию или под именем листинга каталога, — и во всех этих случаях
+открывает форму того бандла, под которым навык исполняется.
 
 Capability целиком гасится флагом `SKILL_GOD_SECRETS_UI_ENABLED=false` →
 `capability_not_configured` для любого бандла (не только skill-god).

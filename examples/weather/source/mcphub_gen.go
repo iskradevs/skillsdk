@@ -91,6 +91,11 @@ func capInvoke(capName string, args []byte) (json.RawMessage, *EnvError) {
 // http
 
 type HTTPRequest struct {
+	// SettingsInstanceIDs selects exact instances for hosts_from_params groups.
+	SettingsInstanceIDs map[string]string `json:"settings_instance_ids,omitempty"`
+	// DisableRedirects returns the original 3xx response, including via VPN.
+	DisableRedirects bool `json:"disable_redirects,omitempty"`
+
 	Method  string            `json:"method"`
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers,omitempty"`

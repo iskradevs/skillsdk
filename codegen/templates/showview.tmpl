@@ -9,6 +9,12 @@
 //
 // Show-view component types: text, table, keyvalue, list, badge, divider, link, document_viewer.
 // Badge tones: info, warn, ok, error.
+// Link tones: primary.
+//
+// A link carries Value (absolute https URL on the operator allowlist) and Text.
+// Tone "primary" marks the main action of a form, such as the OAuth consent
+// link: the UI renders it as the accent button and hands the accent to the
+// submit button once the user has opened the link.
 type ShowViewComponent struct {
 	Type string `json:"type"`
 	// text
@@ -21,7 +27,7 @@ type ShowViewComponent struct {
 	// list
 	ListItems []string `json:"list_items,omitempty"`
 	Ordered   bool     `json:"ordered,omitempty"`
-	// badge
+	// badge, link
 	Text string `json:"text,omitempty"`
 	Tone string `json:"tone,omitempty"`
 	// document_viewer

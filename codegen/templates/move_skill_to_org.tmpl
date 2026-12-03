@@ -16,11 +16,13 @@ type MoveSkillResult struct {
 // host decides the outcome from the caller's role: an owner/admin transfers it
 // at once, a regular member files a request for an admin to approve — so read
 // the outcome from State instead of assuming one. Ownership is enforced by the
-// host from the signed session, not from this argument. The move is one-way,
-// and the skill's accumulated settings and secrets do not travel with it.
-func MoveSkillToOrg(bundle string) (MoveSkillResult, error) {
+// host from the signed session, not from this argument. comment is an optional
+// note for whoever reviews the request (up to 1000 characters); an owner/admin
+// transfer ignores it. The move is one-way, and the skill's accumulated
+// settings and secrets do not travel with it.
+func MoveSkillToOrg(bundle, comment string) (MoveSkillResult, error) {
 	var out MoveSkillResult
-	args, _ := json.Marshal(map[string]string{"bundle": bundle})
+	args, _ := json.Marshal(map[string]string{"bundle": bundle, "comment": comment})
 	res, env := capInvoke("move_skill_to_org", args)
 	if env != nil {
 		return out, env

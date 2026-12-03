@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // Authoring limits shared by pre-publish validation and source builders.
@@ -122,9 +124,16 @@ func ValidateSourceFile(name string, size int) (SourceFileKind, error) {
 }
 
 // ValidateForPublish composes general manifest validation with the constraints
-// that apply only when authoring a new version. Runtime readers keep using
-// Validate so already-stored manifests remain readable and rebuildable.
+// that apply only when authoring a new version (tool id length, top-level
+// secret slot grammar and uniqueness). Runtime readers keep using Validate so
+// already-stored manifests remain readable, rebuildable and repairable through
+// a new version. The slot pass runs first: cross-field checks in Validate (the
+// MCP bearer binding) also react to a duplicated slot, but only this pass names
+// the offending fields.
 func ValidateForPublish(m *Manifest) error {
+	if err := validatePublishSecretSlots(m.Secrets); err != nil {
+		return err
+	}
 	if err := Validate(m); err != nil {
 		return err
 	}
@@ -137,6 +146,62 @@ func ValidateForPublish(m *Manifest) error {
 				Actual:  len(tool.ID),
 			}
 		}
+	}
+	return nil
+}
+
+// Secret-slot publication rules reported by SecretSlotViolation.
+const (
+	SecretSlotRuleGrammar   = "grammar"
+	SecretSlotRuleDuplicate = "duplicate"
+)
+
+// SecretSlotViolation is the first top-level secret slot a newly published
+// manifest may not carry. Index addresses secrets[Index].slot; for a duplicate,
+// First addresses the earlier declaration that already claimed the name.
+type SecretSlotViolation struct {
+	Index int
+	Slot  string
+	Rule  string
+	First int
+}
+
+// Field is the manifest path of the offending slot.
+func (e *SecretSlotViolation) Field() string { return secretSlotField(e.Index) }
+
+func (e *SecretSlotViolation) Error() string {
+	if e.Rule == SecretSlotRuleDuplicate {
+		return fmt.Sprintf("manifest: %s %q duplicates %s (secret slots must be unique)", e.Field(), e.Slot, secretSlotField(e.First))
+	}
+	return fmt.Sprintf("manifest: %s %q must match %s", e.Field(), e.Slot, settingsNameRe.String())
+}
+
+// ErrorDetails exposes only manifest paths and the rule — never the
+// author-supplied value — so callers may forward it as public error params.
+func (e *SecretSlotViolation) ErrorDetails() map[string]any {
+	details := map[string]any{"field": e.Field(), "rule": e.Rule}
+	if e.Rule == SecretSlotRuleDuplicate {
+		details["first"] = secretSlotField(e.First)
+	}
+	return details
+}
+
+func secretSlotField(index int) string { return fmt.Sprintf("secrets[%d].slot", index) }
+
+// validatePublishSecretSlots walks top-level secrets in declaration order and
+// rejects the first slot outside the grammar or already declared. Publish-only:
+// Validate keeps accepting stored snapshots with such slots so they stay
+// readable and repairable through a new version.
+func validatePublishSecretSlots(secrets []Secret) error {
+	first := make(map[string]int, len(secrets))
+	for i, s := range secrets {
+		if !IsValidSecretSlotName(s.Slot) {
+			return &SecretSlotViolation{Index: i, Slot: s.Slot, Rule: SecretSlotRuleGrammar}
+		}
+		if j, dup := first[s.Slot]; dup {
+			return &SecretSlotViolation{Index: i, Slot: s.Slot, Rule: SecretSlotRuleDuplicate, First: j}
+		}
+		first[s.Slot] = i
 	}
 	return nil
 }
@@ -157,6 +222,18 @@ var ociDigestRe = regexp.MustCompile(`^(sha256:)?[0-9a-f]{64}$`)
 // same grammar as secret-service slot names, since a settings secret name
 // becomes part of a Bao path as a derived slot.
 var settingsNameRe = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+
+// codeNameRe is the grammar of a code named in the manifest: a platform OAuth
+// provider in secrets[].oauth_fallback and a skill fault code in
+// login_error_codes. Both are compared verbatim with values the platform
+// produces, so the grammar stays lower-case snake_case, bounded like the
+// settings names.
+var codeNameRe = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+
+// IsValidSecretSlotName reports whether name fits the grammar of a secret slot.
+// A slot becomes a secret-service path segment, so it shares settingsNameRe;
+// the Iskra runtime delegates here so publication and runtime cannot drift.
+func IsValidSecretSlotName(name string) bool { return settingsNameRe.MatchString(name) }
 
 // settingsParamTypes is the allowlist of settings param types.
 var settingsParamTypes = map[string]struct{}{"string": {}, "number": {}, "boolean": {}, "enum": {}}
@@ -183,8 +260,9 @@ var settingsParamTypes = map[string]struct{}{"string": {}, "number": {}, "boolea
 // skill, likewise skill-god-only (forbiddenChatCapabilities in skillcode).
 // describe_skill_config returns read-only config schema (param definitions and
 // group secrets without values) for a target skill from chat; skill-god-only.
-// set_skill_config writes unified skill configuration (params, group secrets,
-// and top-level secret slot values) from chat; skill-god-only (forbiddenChatCapabilities in skillcode).
+// set_skill_config writes the non-secret parameters of a settings group of a
+// target skill from chat; key values go only through open_secrets_ui.
+// skill-god-only (forbiddenChatCapabilities in skillcode).
 // email is the neutral IMAP/SMTP capability; caldav is the neutral CalDAV
 // capability; exchange is the neutral Microsoft Exchange (EWS) capability;
 // webdav is the neutral WebDAV file-storage capability
@@ -202,9 +280,22 @@ var settingsParamTypes = map[string]struct{}{"string": {}, "number": {}, "boolea
 // execution to an exact trusted system-bundle allowlist.
 // market_search/market_detail/market_install/market_uninstall/market_update_pin/
 // market_set_groups/market_publish/market_cancel_publish/market_delist/
-// market_author_status/list_submissions/cancel_submission/build_status:
+// market_author_status/list_submissions/cancel_submission/build_status/
+// submission_status:
 // marketplace/status capabilities are skill-god-only; platform capbackend
 // enforces the bundle guard.
+// copy_skill/skill_versions/read_skill_files: copies, versions and files of
+// skills from chat — create a copy of a visible skill, read the version
+// history, roll back, update a copy from its source, switch automatic updates,
+// diff two versions and read any visible skill's files as data. skill-god-only;
+// platform capbackend enforces the bundle guard and takes the identity from the
+// signed session.
+// org_skills is the owner skill's capability: reading and managing the personal
+// skills of an organisation's members on behalf of its owner or admin. It is
+// served only for the first-party org-skills bundle: platform capbackend
+// enforces the bundle guard, takes the caller from the signed session and
+// dispatches every action through the platform registry of owner-surface
+// operations.
 // sleep is a host-side pause for polling async work (in-process, same class as
 // log/now/random); this extension of the frozen set is recorded in an ADR
 // (§5.1 of the neuro-skills design).
@@ -223,7 +314,7 @@ var settingsParamTypes = map[string]struct{}{"string": {}, "number": {}, "boolea
 // nobody. See docs/plans/2026-09-18-mcp-open-capability-design.md — «5.1.
 // mcp_probe» and «5.2. http_probe».
 var baseCapabilities = map[string]struct{}{
-	"http": {}, "kv": {}, "store": {}, "secret": {}, "oauth": {}, "log": {}, "now": {}, "random": {}, "sleep": {},
+	"telegram_user": {}, "http": {}, "kv": {}, "store": {}, "secret": {}, "oauth": {}, "log": {}, "now": {}, "random": {}, "sleep": {},
 	"llm": {}, "progress": {}, "show_view": {}, "request_input": {},
 	"create_skill": {}, "artifact": {}, "settings": {}, "run_files": {}, "session_file": {}, "usage": {},
 	"list_skills": {}, "set_skill_mode": {}, "delete_skill": {}, "read_skill": {}, "update_skill": {},
@@ -233,9 +324,11 @@ var baseCapabilities = map[string]struct{}{
 	"market_search": {}, "market_detail": {}, "market_install": {}, "market_uninstall": {},
 	"market_update_pin": {}, "market_set_groups": {}, "market_publish": {}, "market_cancel_publish": {},
 	"market_delist": {}, "market_author_status": {}, "list_submissions": {}, "cancel_submission": {}, "hide_submission": {},
-	"build_status": {}, "email": {}, "caldav": {}, "carddav": {}, "exchange": {}, "webdav": {}, "webhook_inbox": {},
+	"build_status": {}, "submission_status": {}, "email": {}, "caldav": {}, "carddav": {}, "exchange": {}, "webdav": {}, "webhook_inbox": {},
+	"copy_skill": {}, "skill_versions": {}, "read_skill_files": {},
 	"html_sanitize": {},
 	"org_insights":  {},
+	"org_skills":    {},
 	"mcp":           {},
 	"mcp_probe":     {},
 	"http_probe":    {},
@@ -245,12 +338,10 @@ var baseCapabilities = map[string]struct{}{
 // from the guest's arguments, so neither reads anything from the manifest and
 // both refuse a config block instead of ignoring it.
 //
-// A reconnaissance capability is named "<protocol>_probe", and
-// TestProbeCapabilityListsStayConsistent holds this map and baseCapabilities to
-// that convention in both directions: a name here that is not a registered
-// capability would make the config refusal dead code, and a third probe added
-// to baseCapabilities alone would silently accept the config the other two
-// refuse.
+// Reconnaissance capabilities use "<protocol>_probe" names and must also be
+// registered capabilities: an unregistered name here would make its config
+// refusal dead code, while a probe registered in baseCapabilities alone would
+// silently accept the config the other probes refuse.
 var probeCapabilities = map[string]bool{"mcp_probe": true, "http_probe": true}
 
 // davConnRequiredParams are the conn_from capabilities (validateConnFromCapability,
@@ -260,9 +351,11 @@ var probeCapabilities = map[string]bool{"mcp_probe": true, "http_probe": true}
 // group secret named "password", checked separately in validateDAVConnRefs).
 // Membership in this map — not a parallel set — is what governs which
 // capabilities get the conn_from local/cross-ref checks, so a capability and
-// its required-param shape can never drift apart. See
-// TestDAVCapabilityListsStayConsistent for the base/bundle-list invariant
-// this map anchors.
+// its required-param shape can never drift apart. Every name here must be
+// registered, and every registered DAV capability in davBundleCapabilities
+// must have a connection shape here. See TestValidate_DAVConnectionContracts
+// and TestDAVBundleForbidsSettingsAndSecret for the public connection and
+// credential-isolation contracts.
 var davConnRequiredParams = map[string][]string{
 	"email":    {"imap_host", "smtp_host", "login"},
 	"caldav":   {"login"},
@@ -337,9 +430,9 @@ var baseCapabilityHint = strings.Join(CapabilityNames(), "|")
 // wasm-specific — container memory is bounded by the container runtime.
 const maxMemoryMB = 4096
 
-// maxTimeoutS caps active runtime execution. The busy-watchdog stretch
-// (core/runtime wedgeThresholdFor) keys off this value, so a five-minute ceiling
-// keeps the watchdog under its ten-minute floor.
+// maxTimeoutS is the hub's absolute cap on active runtime execution. Above
+// StandardTimeoutS it applies only to manifests that StandardTimeoutS does not
+// restrict (see validateExtendedTimeout).
 //
 // maxInteractionTimeoutS separately caps the aggregate request_input wait. The
 // execution budget is paused while waiting, so extending this user-facing budget
@@ -347,9 +440,25 @@ const maxMemoryMB = 4096
 // below the int64-nanosecond overflow threshold at downstream time.Duration
 // conversion sites.
 const (
-	maxTimeoutS            = 300
+	maxTimeoutS            = 1800
 	maxInteractionTimeoutS = 1800
 )
+
+// StandardTimeoutS is the standard ceiling on runtime.quotas.timeout_s. The
+// platform admits a longer call quota (up to maxTimeoutS) only for trusted
+// paid-call bundles, which run wasm-per-call without request_input; that
+// policy lives in the platform, not in the hub. As defense in depth the hub
+// admits a longer quota only for that shape — wasm-per-call without
+// request_input or an interaction budget — and keeps every other manifest at
+// this ceiling, including an executing runtime kind added later, until it is
+// admitted explicitly (see validateExtendedTimeout); a prompt skill does not
+// execute and its quotas stay unchecked. Properties a longer quota breaks:
+//   - request_input or interaction_timeout_s > 0: the interactive invoke token
+//     lifetime is sized for this execution budget plus the interaction budget;
+//   - container-long-running: the busy-watchdog (core/runtime
+//     wedgeThresholdFor) keeps its ten-minute floor only while one call is
+//     bounded by five minutes.
+const StandardTimeoutS = 300
 
 // Background interval bounds: the floor stops accidental busy-loops, the
 // ceiling keeps "runs at least daily" an invariant the runner can rely on.
@@ -376,23 +485,31 @@ const (
 	maxScenarioContextBytes = 16384
 )
 
-// maxTitleRunes caps the optional display title: it is a single-line picker
-// string, not a description.
+// maxTitleRunes caps optional display labels (bundle title, secret slot
+// label): they are single-line picker/form strings, not descriptions.
 const maxTitleRunes = 80
 
-// validateTitle checks the optional human-readable title. A whitespace-only
-// value equals absent (consumers trim before use), so only structural
-// violations fail: a multi-line value or an over-long one.
-func validateTitle(title string) error {
+// maxLoginErrorCodes caps login_error_codes: a bundle names the few codes its
+// guest returns when an external service rejected its key or sign-in.
+const maxLoginErrorCodes = 16
+
+// ValidateTitle checks the optional skill title using the same single-line
+// and length constraints as manifest validation. Surrounding space is ignored.
+func ValidateTitle(title string) error { return validateTitle("title", title) }
+
+// validateTitle checks an optional human-readable label named field. A
+// whitespace-only value equals absent (consumers trim before use), so only
+// structural violations fail: a multi-line value or an over-long one.
+func validateTitle(field, title string) error {
 	trimmed := strings.TrimSpace(title)
 	if trimmed == "" {
 		return nil
 	}
 	if strings.ContainsAny(trimmed, "\n\r") {
-		return fmt.Errorf("manifest: title must be a single line")
+		return fmt.Errorf("manifest: %s must be a single line", field)
 	}
 	if len([]rune(trimmed)) > maxTitleRunes {
-		return fmt.Errorf("manifest: title exceeds %d runes", maxTitleRunes)
+		return fmt.Errorf("manifest: %s exceeds %d runes", field, maxTitleRunes)
 	}
 	return nil
 }
@@ -422,7 +539,7 @@ func Validate(m *Manifest) error {
 	if !semverRe.MatchString(m.Version) {
 		return fmt.Errorf("manifest: version %q is not valid semver", m.Version)
 	}
-	if err := validateTitle(m.Title); err != nil {
+	if err := validateTitle("title", m.Title); err != nil {
 		return err
 	}
 
@@ -430,6 +547,9 @@ func Validate(m *Manifest) error {
 		return err
 	}
 	if err := validateRuntime(m.Runtime); err != nil {
+		return err
+	}
+	if err := validateExtendedTimeout(m); err != nil {
 		return err
 	}
 	seen := make(map[string]struct{}, len(m.Tools))
@@ -443,6 +563,9 @@ func Validate(m *Manifest) error {
 		seen[tool.ID] = struct{}{}
 	}
 	if err := validateACL(m.ACL); err != nil {
+		return err
+	}
+	if err := validateProjectInstruction(m); err != nil {
 		return err
 	}
 	if m.Background != nil {
@@ -488,6 +611,12 @@ func Validate(m *Manifest) error {
 		}
 	}
 	if err := validateSecretScopes(m); err != nil {
+		return err
+	}
+	if err := validateSecretPresentation(m); err != nil {
+		return err
+	}
+	if err := validateLoginErrorCodes(m); err != nil {
 		return err
 	}
 	if err := validateVPNSlots(m); err != nil {
@@ -546,6 +675,52 @@ func validateSecretScopes(m *Manifest) error {
 		default:
 			return fmt.Errorf("manifest: secret %q scope %q invalid (want empty or account|profile|org|system|installation)", s.Slot, s.Scope)
 		}
+	}
+	return nil
+}
+
+// validateSecretPresentation checks the form-facing fields of top-level
+// secrets: the optional label follows the bundle title rules, and
+// oauth_fallback names a platform OAuth provider. A reserved oauth_* slot is
+// the platform OAuth token itself, so it cannot be a manual fallback for one.
+func validateSecretPresentation(m *Manifest) error {
+	for _, s := range m.Secrets {
+		if err := validateTitle(fmt.Sprintf("secret %q title", s.Slot), s.Title); err != nil {
+			return err
+		}
+		if s.OAuthFallback == "" {
+			continue
+		}
+		if !codeNameRe.MatchString(s.OAuthFallback) {
+			return fmt.Errorf("manifest: secret %q oauth_fallback %q invalid (grammar [a-z0-9_]{1,64})", s.Slot, s.OAuthFallback)
+		}
+		if strings.HasPrefix(strings.ToLower(s.Slot), "oauth_") {
+			return fmt.Errorf("manifest: secret %q is a platform OAuth slot and cannot declare oauth_fallback", s.Slot)
+		}
+	}
+	return nil
+}
+
+// validateLoginErrorCodes checks the optional login_error_codes list: at most
+// maxLoginErrorCodes distinct snake_case codes. An absent field (nil) and an
+// empty list are both valid and mean different things to the platform.
+func validateLoginErrorCodes(m *Manifest) error {
+	if m.LoginErrorCodes == nil {
+		return nil
+	}
+	codes := *m.LoginErrorCodes
+	if len(codes) > maxLoginErrorCodes {
+		return fmt.Errorf("manifest: login_error_codes has %d entries (max %d)", len(codes), maxLoginErrorCodes)
+	}
+	seen := make(map[string]struct{}, len(codes))
+	for _, code := range codes {
+		if !codeNameRe.MatchString(code) {
+			return fmt.Errorf("manifest: login_error_codes entry %q invalid (grammar [a-z0-9_]{1,64})", code)
+		}
+		if _, dup := seen[code]; dup {
+			return fmt.Errorf("manifest: login_error_codes entry %q is duplicated", code)
+		}
+		seen[code] = struct{}{}
 	}
 	return nil
 }
@@ -620,11 +795,18 @@ func validateHostsFromSecretsSlots(m *Manifest) error {
 
 // validateMCPAuthSlots enforces the mcp auth.secret↔slot linkage: a config
 // with auth kind bearer takes its credential from a slot the bundle itself
-// declares, so the slot must be present in m.Secrets. parseMCPAuth already
+// declares, either directly or through a static settings group. parseMCPAuth already
 // measures the name by the slot grammar and refuses the platform-managed
 // oauth_/vpn_ prefixes; only the declaration can be cross-checked here, where
-// m.Secrets is visible. Without it a typo passes submit and fails at runtime,
-// where nothing names the slot. It also refuses MCPSlotScopeKey in an authored
+// secrets and settings groups are visible. A settings slot must be static:
+// one non-repeatable group with one scope, since bearer config cannot select
+// a group instance or resolve an effective scope. The slot must have exactly
+// one declaration, matching the runtime's rejection of ambiguous names.
+// Without a declaration, a typo passes submit and fails at runtime, where
+// nothing names the slot.
+// Dynamic OAuth connections require one explicit read-only profile secret
+// oauth_mcp_<connection> and bind the same normalized endpoint in every tool.
+// It also refuses MCPSlotScopeKey in an authored
 // config: ParseMCPCapabilityConfig has to tolerate that key because the
 // resolver injects it at invoke time, but a manifest under validation here is
 // always the authored source, never the resolver's enriched per-invoke map, so
@@ -633,10 +815,21 @@ func validateHostsFromSecretsSlots(m *Manifest) error {
 // See docs/plans/2026-09-18-mcp-open-capability-design.md — "2. Три источника
 // токена".
 func validateMCPAuthSlots(m *Manifest) error {
-	declared := make(map[string]struct{}, len(m.Secrets))
+	declarations := make(map[string]int, len(m.Secrets))
+	secrets := make(map[string]Secret, len(m.Secrets))
 	for _, s := range m.Secrets {
-		declared[s.Slot] = struct{}{}
+		declarations[s.Slot]++
+		secrets[s.Slot] = s
 	}
+	groupSlots := make(map[string]SettingsGroup)
+	for _, group := range m.Settings {
+		for _, secret := range group.Secrets {
+			slot := group.Group + "_" + secret.Name
+			declarations[slot]++
+			groupSlots[slot] = group
+		}
+	}
+	connectionEndpoints := make(map[string]string)
 	for _, t := range m.Tools {
 		for _, c := range t.CapabilitiesRequired {
 			if c.Name != "mcp" {
@@ -645,15 +838,36 @@ func validateMCPAuthSlots(m *Manifest) error {
 			if _, ok := c.Config[MCPSlotScopeKey]; ok {
 				return fmt.Errorf("manifest: tool %q mcp config must not declare %q (injected by the host at invoke)", t.ID, MCPSlotScopeKey)
 			}
-			auth, ok := c.Config["auth"].(map[string]any)
-			if !ok {
+			cfg, err := ParseMCPCapabilityConfig(c.Config)
+			if err != nil {
+				return fmt.Errorf("manifest: tool %q: %w", t.ID, err)
+			}
+			if cfg.Auth.Connection != "" {
+				slot := "oauth_" + cfg.Auth.Provider
+				s, declared := secrets[slot]
+				if !declared || declarations[slot] != 1 || s.Scope != "profile" || s.Writable {
+					return fmt.Errorf("manifest: tool %q mcp connection %q requires exactly one explicit secret %q with scope profile and writable false", t.ID, cfg.Auth.Connection, slot)
+				}
+				if endpoint, seen := connectionEndpoints[cfg.Auth.Connection]; seen && endpoint != cfg.Endpoint {
+					return fmt.Errorf("manifest: mcp connection %q must use one endpoint across all tools", cfg.Auth.Connection)
+				}
+				connectionEndpoints[cfg.Auth.Connection] = cfg.Endpoint
 				continue
 			}
-			if kind, _ := auth["kind"].(string); kind != MCPAuthBearer {
+			if cfg.Auth.Kind != MCPAuthBearer {
 				continue
 			}
-			slot, _ := auth["secret"].(string)
-			if _, ok := declared[slot]; !ok {
+			slot := cfg.Auth.Secret
+			if declarations[slot] > 1 {
+				return fmt.Errorf("manifest: tool %q mcp auth secret %q has ambiguous declarations", t.ID, slot)
+			}
+			if group, ok := groupSlots[slot]; ok {
+				if group.Repeatable != nil || len(group.Scopes) != 1 {
+					return fmt.Errorf("manifest: tool %q mcp auth settings secret %q requires a non-repeatable group with one scope", t.ID, slot)
+				}
+				continue
+			}
+			if declarations[slot] == 0 {
 				return fmt.Errorf("manifest: tool %q mcp auth secret %q is not a declared secret", t.ID, slot)
 			}
 		}
@@ -811,6 +1025,14 @@ func validateRepeatableGroup(g SettingsGroup) error {
 	}
 	if g.Repeatable.LabelFrom == "" {
 		return fmt.Errorf("manifest: repeatable settings group %q requires repeatable.label_from", g.Group)
+	}
+	if constraints := g.Repeatable.LabelConstraints; constraints != nil {
+		if constraints.MinLength < 0 || constraints.MaxLength < 0 {
+			return fmt.Errorf("manifest: settings group %q repeatable.label_constraints length bounds must be non-negative", g.Group)
+		}
+		if constraints.MaxLength > 0 && constraints.MaxLength < constraints.MinLength {
+			return fmt.Errorf("manifest: settings group %q repeatable.label_constraints max_length must be at least min_length", g.Group)
+		}
 	}
 	// An instance stores its secret under `<group>__<16 hex>_<secret>`, not
 	// under `<group>_<secret>`: validating only the short form would publish a
@@ -1149,6 +1371,25 @@ func settingsDefaultMatches(p SettingsParam) bool {
 	return false
 }
 
+// validateExtendedTimeout admits timeout_s above StandardTimeoutS only for a
+// wasm-per-call manifest without request_input and without an interaction
+// budget. It is an allowlist over executing runtimes: container-long-running
+// and any executing kind added later keep the standard ceiling. A prompt
+// (markdown) skill does not execute, so its quotas stay unchecked, as in
+// validateRuntime.
+func validateExtendedTimeout(m *Manifest) error {
+	if m.Runtime.Quotas.TimeoutS <= StandardTimeoutS || m.Runtime.Kind == "prompt" {
+		return nil
+	}
+	if m.Runtime.Kind != "wasm-per-call" {
+		return fmt.Errorf("manifest: runtime.quotas.timeout_s must be <= %d for runtime.kind %q", StandardTimeoutS, m.Runtime.Kind)
+	}
+	if requiresInteractionTimeout(m) || m.Runtime.Quotas.InteractionTimeoutS > 0 {
+		return fmt.Errorf("manifest: runtime.quotas.timeout_s must be <= %d when request_input or interaction_timeout_s is declared", StandardTimeoutS)
+	}
+	return nil
+}
+
 // requiresInteractionTimeout reports whether any tool in the manifest declares
 // the request_input capability (A4 Phase 2).
 func requiresInteractionTimeout(m *Manifest) bool {
@@ -1375,12 +1616,13 @@ const (
 // and never sees the manifest. It is written by the host only.
 const MCPSlotScopeKey = "__slot_scope"
 
-// MCPAuth is the parsed auth block of an mcp capability config. Exactly one of
-// Secret (bearer) and Provider (oauth) is set; none leaves both empty.
+// MCPAuth is the parsed auth block of an mcp capability config. OAuth uses a
+// fixed Provider or a Connection whose internal Provider is mcp_<connection>.
 type MCPAuth struct {
-	Kind     string
-	Secret   string
-	Provider string
+	Kind       string
+	Secret     string
+	Provider   string
+	Connection string
 }
 
 // MCPCapabilityConfig is the parsed per-tool config of the mcp capability. It
@@ -1388,9 +1630,12 @@ type MCPAuth struct {
 // what a registry accepted is exactly what the transport enforces.
 // See docs/plans/2026-09-18-mcp-open-capability-design.md — "1. Форма конфига".
 type MCPCapabilityConfig struct {
-	// Endpoint is the normalized HTTPS URL of the remote MCP server; with auth
-	// kind oauth it is also the resource the access token must be issued for.
+	// Endpoint is the normalized HTTPS URL of the remote MCP server. Dynamic
+	// OAuth grants bind it separately from a resource that may cover a parent path.
 	Endpoint string
+	// ProtocolVersion is an optional Streamable HTTP version offered at
+	// initialize. Empty leaves the SDK's default unchanged.
+	ProtocolVersion string
 	// Auth names the token source of every request sent to Endpoint.
 	Auth MCPAuth
 	// Tools is the allowlist of remote tool names a guest may call. It is empty
@@ -1400,26 +1645,37 @@ type MCPCapabilityConfig struct {
 }
 
 var (
-	mcpOAuthProviderRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	mcpOAuthProviderRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	mcpOAuthConnectionRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,53}$`)
 	// mcpToolNameRe follows the MCP tool-name alphabet (letters, digits, _ - .).
 	mcpToolNameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 )
 
 // ParseMCPCapabilityConfig validates and normalizes an mcp capability config:
-// an HTTPS endpoint, an auth block naming the token source and an optional
-// allowlist of tool names. Unknown keys are refused so a manifest cannot
-// smuggle transport options (headers, alternative URLs) past the validator.
+// an HTTPS endpoint, an auth block naming the token source, an optional
+// protocol version and an optional allowlist of tool names. Unknown keys are
+// refused so a manifest cannot smuggle transport options (headers, alternative
+// URLs) past the validator.
 func ParseMCPCapabilityConfig(cfg map[string]any) (MCPCapabilityConfig, error) {
 	for key := range cfg {
 		switch key {
-		case "endpoint", "auth", "tools":
+		case "endpoint", "auth", "tools", "protocol_version":
 		case MCPSlotScopeKey:
 			// Host-injected per-invoke value, not an authoring key: the
 			// resolver adds the manifest-declared scope of auth.secret here and
 			// overwrites whatever a manifest declared, so the parser reads the
 			// same config both at submission and at invoke.
 		default:
-			return MCPCapabilityConfig{}, fmt.Errorf("mcp config has unknown key %q (want endpoint, auth, tools)", key)
+			return MCPCapabilityConfig{}, fmt.Errorf("mcp config has unknown key %q (want endpoint, auth, tools, protocol_version)", key)
+		}
+	}
+	var protocolVersion string
+	if raw, present := cfg["protocol_version"]; present {
+		protocolVersion, _ = raw.(string)
+		switch protocolVersion {
+		case "2025-03-26", "2025-06-18", "2025-11-25":
+		default:
+			return MCPCapabilityConfig{}, fmt.Errorf("mcp config protocol_version must be 2025-03-26, 2025-06-18, or 2025-11-25")
 		}
 	}
 	rawEndpoint, _ := cfg["endpoint"].(string)
@@ -1435,7 +1691,7 @@ func ParseMCPCapabilityConfig(cfg map[string]any) (MCPCapabilityConfig, error) {
 	if err != nil {
 		return MCPCapabilityConfig{}, err
 	}
-	return MCPCapabilityConfig{Endpoint: endpoint, Auth: auth, Tools: tools}, nil
+	return MCPCapabilityConfig{Endpoint: endpoint, ProtocolVersion: protocolVersion, Auth: auth, Tools: tools}, nil
 }
 
 // parseMCPAuth reads the auth block. Each kind accepts exactly the keys it
@@ -1450,23 +1706,26 @@ func parseMCPAuth(raw any) (MCPAuth, error) {
 	}
 	for key := range block {
 		switch key {
-		case "kind", "secret", "provider":
+		case "kind", "secret", "provider", "connection":
 		default:
-			return MCPAuth{}, fmt.Errorf("mcp auth has unknown key %q (want kind, secret, provider)", key)
+			return MCPAuth{}, fmt.Errorf("mcp auth has unknown key %q (want kind, secret, provider, connection)", key)
 		}
 	}
 	kind, _ := block["kind"].(string)
 	secret, _ := block["secret"].(string)
 	provider, _ := block["provider"].(string)
+	connection, _ := block["connection"].(string)
+	_, hasProvider := block["provider"]
+	_, hasConnection := block["connection"]
 	switch kind {
 	case MCPAuthNone:
-		if secret != "" || provider != "" {
-			return MCPAuth{}, fmt.Errorf("mcp auth kind none takes neither secret nor provider")
+		if secret != "" || provider != "" || hasConnection {
+			return MCPAuth{}, fmt.Errorf("mcp auth kind none takes neither secret, provider nor connection")
 		}
 		return MCPAuth{Kind: MCPAuthNone}, nil
 	case MCPAuthBearer:
-		if provider != "" {
-			return MCPAuth{}, fmt.Errorf("mcp auth kind bearer takes no provider")
+		if provider != "" || hasConnection {
+			return MCPAuth{}, fmt.Errorf("mcp auth kind bearer takes no provider or connection")
 		}
 		// auth.secret names a slot the bundle declares, so it is measured by the
 		// slot grammar of the secret backend itself (settingsNameRe). A stricter
@@ -1483,8 +1742,20 @@ func parseMCPAuth(raw any) (MCPAuth, error) {
 		if secret != "" {
 			return MCPAuth{}, fmt.Errorf("mcp auth kind oauth takes no secret")
 		}
+		if hasProvider == hasConnection {
+			return MCPAuth{}, fmt.Errorf("mcp auth kind oauth requires exactly one of provider or connection")
+		}
+		if hasConnection {
+			if !mcpOAuthConnectionRe.MatchString(connection) {
+				return MCPAuth{}, fmt.Errorf("mcp auth connection invalid (grammar [a-z][a-z0-9_]{0,53})")
+			}
+			return MCPAuth{Kind: MCPAuthOAuth, Provider: "mcp_" + connection, Connection: connection}, nil
+		}
 		if !mcpOAuthProviderRe.MatchString(provider) {
 			return MCPAuth{}, fmt.Errorf("mcp auth kind oauth requires provider naming a platform OAuth provider id")
+		}
+		if strings.HasPrefix(provider, "mcp_") {
+			return MCPAuth{}, fmt.Errorf("mcp auth provider namespace mcp_ is reserved for auth.connection")
 		}
 		return MCPAuth{Kind: MCPAuthOAuth, Provider: provider}, nil
 	default:
@@ -1815,6 +2086,9 @@ func HTTPCapabilityTimeoutSeconds(raw any) (int, bool) {
 }
 
 func validateACL(a ACL) error {
+	if a.ExposureScope != "project" && a.ProjectID != "" {
+		return fmt.Errorf("manifest: acl.project_id requires exposure_scope project")
+	}
 	switch a.ExposureScope {
 	case "instance":
 	case "tenant":
@@ -1825,8 +2099,41 @@ func validateACL(a ACL) error {
 		if a.PrincipalID == "" {
 			return fmt.Errorf("manifest: acl.principal_id is required for exposure_scope principal")
 		}
+	case "project":
+		id, err := uuid.Parse(a.ProjectID)
+		if err != nil || id == uuid.Nil || id.String() != a.ProjectID {
+			return fmt.Errorf("manifest: acl.project_id must be a canonical nonzero UUID for exposure_scope project")
+		}
+		if a.TenantID != "" || a.PrincipalID != "" {
+			return fmt.Errorf("manifest: project ACL carries project_id only")
+		}
 	default:
-		return fmt.Errorf("manifest: acl.exposure_scope %q invalid (want instance|tenant|principal)", a.ExposureScope)
+		return fmt.Errorf("manifest: acl.exposure_scope %q invalid (want instance|tenant|principal|project)", a.ExposureScope)
+	}
+	return nil
+}
+
+var projectSlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+// validateProjectInstruction reserves project identities for fixed text
+// instructions. Ordinary scopes retain their existing authoring forms.
+func validateProjectInstruction(m *Manifest) error {
+	if m.ACL.ExposureScope != "project" {
+		return nil
+	}
+	prefix := "s." + m.ACL.ProjectID + "."
+	if !strings.HasPrefix(m.Bundle, prefix) || !projectSlugRe.MatchString(strings.TrimPrefix(m.Bundle, prefix)) {
+		return fmt.Errorf("manifest: project bundle must use s.<project_id>.<slug> namespace")
+	}
+	if m.Source.Language != "markdown" || m.Runtime.Kind != "prompt" ||
+		m.Source.Toolchain != "" || m.Source.OCIImage != "" || m.Source.OCIDigest != "" {
+		return fmt.Errorf("manifest: project instruction requires markdown source and prompt runtime")
+	}
+	if len(m.Tools) != 1 || m.Tools[0].BodyFile != "skill.md" || len(m.Tools[0].CapabilitiesRequired) != 0 {
+		return fmt.Errorf("manifest: project instruction requires one capability-free tool with body_file skill.md")
+	}
+	if len(m.Secrets) != 0 || len(m.Settings) != 0 || m.Background != nil || m.Launch != nil {
+		return fmt.Errorf("manifest: project instruction supports only fixed text, without secrets, settings, background or launch")
 	}
 	return nil
 }

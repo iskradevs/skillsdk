@@ -89,17 +89,16 @@ func capInvoke(capName string, args []byte) (json.RawMessage, *EnvError) {
 
 // set_skill_config
 
-// SetConfigRequest is the unified skill-config write: exactly one target —
-// either a settings group (Group + Params and/or Secrets) or a top-level
-// secret slot (Slot + SecretValue).
+// SetConfigRequest writes the non-secret parameters of one settings group of
+// the target skill. It has no field for a key value: passwords, tokens and API
+// keys are entered by the user in the skill settings window (OpenSecretsUI),
+// so they reach the secret store without passing through the model or the
+// chat transcript.
 type SetConfigRequest struct {
-	Bundle      string            `json:"bundle"`
-	Group       string            `json:"group,omitempty"`
-	Scope       string            `json:"scope,omitempty"`
-	Params      map[string]any    `json:"params,omitempty"`
-	Secrets     map[string]string `json:"secrets,omitempty"`
-	Slot        string            `json:"slot,omitempty"`
-	SecretValue string            `json:"secret_value,omitempty"`
+	Bundle string         `json:"bundle"`
+	Group  string         `json:"group"`
+	Scope  string         `json:"scope,omitempty"`
+	Params map[string]any `json:"params"`
 }
 
 // ConfiguredScenario is an author-provided scenario of the just-configured
@@ -117,16 +116,16 @@ type setSkillConfigAck struct {
 	Scenarios []ConfiguredScenario `json:"scenarios"`
 }
 
-// SetSkillConfig writes either a settings group or a top-level secret slot for
-// the target skill (see SetConfigRequest). The host enforces ownership and the
-// scope/editability matrix (same as the REST write path). Values pass through
-// the chat transcript and the model context by the user's own choice — the
-// guest MUST warn the user about that and recommend the secure form for
-// sensitive keys.
-// A false ok with a nil error means the value was NOT written because no
-// backend is configured — advise the secure form instead; every functional
-// refusal (ownership, editability, unknown group/slot) arrives as a non-nil
-// error with the reason.
+// SetSkillConfig writes the non-secret parameters of a settings group of the
+// target skill (see SetConfigRequest). The host enforces ownership and the
+// scope/editability matrix (same as the REST write path). A request that
+// carries a key value is refused with the error code secret_via_form and
+// details.action = "open_secrets_ui": open the settings window with
+// OpenSecretsUI for the same bundle and group instead.
+// A false ok with a nil error means the values were NOT written because no
+// backend is configured — advise the settings window instead; every functional
+// refusal (ownership, editability, unknown group or param) arrives as a
+// non-nil error with the reason.
 // The returned scenarios are the bundle's author playbooks — offer the user to
 // run one via scenario_load when they ask to set up or explore the skill.
 func SetSkillConfig(req SetConfigRequest) (ok bool, scenarios []ConfiguredScenario, err error) {

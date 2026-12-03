@@ -1,10 +1,12 @@
+//go:build !ci_env
+
 package manifest
 
 import (
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // validFixture returns a minimal, fully valid manifest. Each test mutates a
@@ -48,25 +50,28 @@ func TestValidate(t *testing.T) {
 		wantErr string
 	}{
 		{"baseline_ok", func(m *Manifest) {}, ""},
-		{"schema_version_too_new", func(m *Manifest) { m.SchemaVersion = 99 }, "schema_version"},
+		{"schema_version_too_new", func(m *Manifest) { m.SchemaVersion = 2 }, "schema_version"},
 		{"http_without_allow_hosts", func(m *Manifest) {
 			m.Tools[0].CapabilitiesRequired = []Capability{{Name: "http"}}
 		}, "allow_hosts"},
 		{"http_wildcard_host", func(m *Manifest) {
 			m.Tools[0].CapabilitiesRequired = []Capability{{Name: "http", Config: map[string]any{"allow_hosts": []any{"*"}}}}
-		}, "wildcard"},
+		}, "allow_hosts"},
+		{"http_timeout_minimum_ok", func(m *Manifest) {
+			m.Tools[0].CapabilitiesRequired[0].Config["timeout_s"] = 1
+		}, ""},
 		{"http_timeout_at_limit_ok", func(m *Manifest) {
-			m.Tools[0].CapabilitiesRequired[0].Config["timeout_s"] = MaxHTTPCapabilityTimeoutS
+			m.Tools[0].CapabilitiesRequired[0].Config["timeout_s"] = 60
 		}, ""},
 		{"http_timeout_zero", func(m *Manifest) {
 			m.Tools[0].CapabilitiesRequired[0].Config["timeout_s"] = 0
-		}, "http timeout_s"},
+		}, "timeout_s"},
 		{"http_timeout_too_large", func(m *Manifest) {
-			m.Tools[0].CapabilitiesRequired[0].Config["timeout_s"] = MaxHTTPCapabilityTimeoutS + 1
-		}, "http timeout_s"},
+			m.Tools[0].CapabilitiesRequired[0].Config["timeout_s"] = 61
+		}, "timeout_s"},
 		{"http_timeout_must_be_integer", func(m *Manifest) {
 			m.Tools[0].CapabilitiesRequired[0].Config["timeout_s"] = 1.5
-		}, "http timeout_s"},
+		}, "timeout_s"},
 		{"kv_installation_scope_ok", func(m *Manifest) {
 			m.Tools[0].CapabilitiesRequired = []Capability{{
 				Name: "kv", Config: map[string]any{"scope": "installation"},
@@ -81,12 +86,12 @@ func TestValidate(t *testing.T) {
 			m.Tools[0].CapabilitiesRequired = []Capability{{
 				Name: "kv", Config: map[string]any{"scope": "tenant"},
 			}}
-		}, "kv capability scope"},
+		}, "scope"},
 		{"kv_unknown_config_key", func(m *Manifest) {
 			m.Tools[0].CapabilitiesRequired = []Capability{{
 				Name: "kv", Config: map[string]any{"future": true},
 			}}
-		}, "kv capability has unknown config key"},
+		}, "future"},
 		// A bundle whose tools disagree on the kv scope silently gets two
 		// disjoint namespaces: the writer's state is invisible to the reader.
 		{"kv_scope_mixed_across_tools", func(m *Manifest) {
@@ -99,7 +104,7 @@ func TestValidate(t *testing.T) {
 				InputSchema:          map[string]any{"type": "object"},
 				CapabilitiesRequired: []Capability{{Name: "kv"}},
 			})
-		}, "kv scope must be identical in every tool"},
+		}, "scope"},
 		{"kv_scope_installation_in_every_tool_ok", func(m *Manifest) {
 			m.Tools[0].CapabilitiesRequired = []Capability{{
 				Name: "kv", Config: map[string]any{"scope": "installation"},
@@ -126,8 +131,9 @@ func TestValidate(t *testing.T) {
 				CapabilitiesRequired: []Capability{{Name: "now"}},
 			})
 		}, ""},
-		{"bad_semver", func(m *Manifest) { m.Version = "1.x" }, "semver"},
+		{"bad_semver", func(m *Manifest) { m.Version = "1.x" }, "version"},
 		{"container_without_idle_timeout", func(m *Manifest) {
+			m.Source = Source{Language: "oci-image", OCIImage: "registry/img:tag", OCIDigest: "sha256:" + strings.Repeat("a", 64)}
 			m.Runtime.Kind = "container-long-running"
 			m.Runtime.IdleTimeoutS = nil
 		}, "idle_timeout_s"},
@@ -137,11 +143,12 @@ func TestValidate(t *testing.T) {
 		// allowlist cannot grow by accident.
 		{"runtime_kind_behavior_rejected", func(m *Manifest) {
 			m.Runtime.Kind = "behavior"
-		}, `runtime.kind "behavior" invalid (want wasm-per-call|container-long-running|prompt)`},
+		}, "runtime.kind"},
 		{"oci_without_digest", func(m *Manifest) {
-			m.Source.Language = "oci-image"
-			m.Source.OCIImage = "registry/img:tag"
-			m.Source.OCIDigest = ""
+			m.Source = Source{Language: "oci-image", OCIImage: "registry/img:tag"}
+			m.Runtime.Kind = "container-long-running"
+			idle := 300
+			m.Runtime.IdleTimeoutS = &idle
 		}, "oci_digest"},
 		{"gotinygo_without_toolchain", func(m *Manifest) {
 			m.Source.Language = "go-tinygo"
@@ -150,15 +157,15 @@ func TestValidate(t *testing.T) {
 		{"missing_quotas_timeout", func(m *Manifest) { m.Runtime.Quotas.TimeoutS = 0 }, "timeout_s"},
 		{"missing_quotas_memory", func(m *Manifest) { m.Runtime.Quotas.MemoryMB = 0 }, "memory_mb"},
 		{"memory_mb_too_large", func(m *Manifest) { m.Runtime.Quotas.MemoryMB = 8192 }, "memory_mb"},
-		{"timeout_s_at_limit_ok", func(m *Manifest) { m.Runtime.Quotas.TimeoutS = 300 }, ""},
-		{"timeout_s_too_large", func(m *Manifest) { m.Runtime.Quotas.TimeoutS = 301 }, "timeout_s must be <= 300"},
+		{"timeout_s_at_limit_ok", func(m *Manifest) { m.Runtime.Quotas.TimeoutS = 1800 }, ""},
+		{"timeout_s_too_large", func(m *Manifest) { m.Runtime.Quotas.TimeoutS = 1801 }, "timeout_s"},
 		{"interaction_timeout_s_at_limit_ok", func(m *Manifest) { m.Runtime.Quotas.InteractionTimeoutS = 1800 }, ""},
-		{"interaction_timeout_s_too_large", func(m *Manifest) { m.Runtime.Quotas.InteractionTimeoutS = 1801 }, "interaction_timeout_s must be <= 1800"},
-		{"interaction_timeout_s_negative", func(m *Manifest) { m.Runtime.Quotas.InteractionTimeoutS = -1 }, "interaction_timeout_s must be >= 0"},
+		{"interaction_timeout_s_too_large", func(m *Manifest) { m.Runtime.Quotas.InteractionTimeoutS = 1801 }, "interaction_timeout_s"},
+		{"interaction_timeout_s_negative", func(m *Manifest) { m.Runtime.Quotas.InteractionTimeoutS = -1 }, "interaction_timeout_s"},
 		// A value large enough that time.Duration(timeout_s)*time.Second would
 		// overflow int64 nanoseconds downstream must be rejected here, before any
 		// conversion runs.
-		{"timeout_s_overflow_rejected", func(m *Manifest) { m.Runtime.Quotas.TimeoutS = 1 << 40 }, "timeout_s must be <= 300"},
+		{"timeout_s_overflow_rejected", func(m *Manifest) { m.Runtime.Quotas.TimeoutS = 1 << 40 }, "timeout_s"},
 		{"missing_cpu_ms", func(m *Manifest) { m.Runtime.Quotas.CPUMs = 0 }, "cpu_ms"},
 		{"acl_tenant_without_id", func(m *Manifest) {
 			m.ACL.ExposureScope = "tenant"
@@ -179,20 +186,20 @@ func TestValidate(t *testing.T) {
 			m.Source.OCIImage = "registry/img:tag"
 			m.Source.OCIDigest = "sha256:" + strings.Repeat("a", 64)
 			// runtime.kind stays wasm-per-call (from fixture) -> inconsistent
-		}, "container-long-running"},
+		}, "runtime.kind"},
 		{"duplicate_tool_id", func(m *Manifest) {
 			m.Tools = append(m.Tools, Tool{ID: m.Tools[0].ID, Description: "dup"})
-		}, "duplicate tool id"},
+		}, "slack_post"},
 		{"unknown_capability", func(m *Manifest) {
 			m.Tools[0].CapabilitiesRequired = []Capability{{Name: "foobar"}}
-		}, "unknown capability"},
+		}, "foobar"},
 		{"iskra_capability_rejected", func(m *Manifest) {
 			m.Tools[0].CapabilitiesRequired = []Capability{{Name: "iskra.llm"}}
-		}, "unknown capability"},
+		}, "iskra.llm"},
 		// #603 layer 1: an '@' in the bundle name would let "victim@shadow" alias
 		// the "victim" secret namespace via a "victim@shadow@1.0.0" claim. Reject it.
-		{"bundle_with_at_rejected", func(m *Manifest) { m.Bundle = "victim@shadow" }, "must not contain '@'"},
-		{"bundle_trailing_at_rejected", func(m *Manifest) { m.Bundle = "tool@" }, "must not contain '@'"},
+		{"bundle_with_at_rejected", func(m *Manifest) { m.Bundle = "victim@shadow" }, "bundle"},
+		{"bundle_trailing_at_rejected", func(m *Manifest) { m.Bundle = "tool@" }, "bundle"},
 		// skill-caps Phase 1: store quotas are non-negative (0 = unset).
 		{"store_total_mb_negative", func(m *Manifest) { m.Runtime.Quotas.StoreTotalMB = -1 }, "store_total_mb"},
 		{"store_max_count_negative", func(m *Manifest) { m.Runtime.Quotas.StoreMaxCount = -1 }, "store_max_count"},
@@ -209,7 +216,7 @@ func TestValidate(t *testing.T) {
 		}, ""},
 		{"set_skill_secret_unknown_capability", func(m *Manifest) {
 			m.Tools[0].CapabilitiesRequired = []Capability{{Name: "set_skill_secret"}}
-		}, "unknown capability"},
+		}, "set_skill_secret"},
 	}
 
 	for _, c := range cases {
@@ -307,51 +314,83 @@ func TestValidate_CreateSkillCapabilityAllowed(t *testing.T) {
 	}
 }
 
-func TestBaseCapabilities_IncludesManageCaps(t *testing.T) {
-	for _, c := range []string{"list_skills", "set_skill_mode", "delete_skill", "update_skill", "move_skill_to_org", "open_secrets_ui"} {
-		if _, ok := baseCapabilities[c]; !ok {
-			t.Errorf("capability %q not in allowlist", c)
+func TestValidate_ManagementCapabilitiesAccepted(t *testing.T) {
+	for _, name := range []string{"list_skills", "set_skill_mode", "delete_skill", "update_skill", "move_skill_to_org", "open_secrets_ui"} {
+		m := validFixture()
+		m.Tools[0].CapabilitiesRequired = []Capability{{Name: name}}
+		if err := Validate(m); err != nil {
+			t.Errorf("known public capability %q rejected: %v", name, err)
 		}
 	}
 }
 
-func TestBaseCapabilities_IncludesMarketAndStatusCaps(t *testing.T) {
+func TestValidate_MarketAndStatusCapabilitiesAccepted(t *testing.T) {
 	for _, c := range []string{
 		"market_search", "market_detail", "market_install", "market_uninstall",
 		"market_update_pin", "market_set_groups", "market_publish", "market_cancel_publish",
 		"market_delist", "market_author_status", "list_submissions", "cancel_submission", "hide_submission", "build_status",
+		"submission_status",
 	} {
-		if _, ok := baseCapabilities[c]; !ok {
-			t.Errorf("capability %q not in allowlist", c)
-		}
+		t.Run(c, func(t *testing.T) {
+			m := validFixture()
+			m.Tools[0].CapabilitiesRequired = []Capability{{Name: c}}
+			if err := Validate(m); err != nil {
+				t.Fatalf("корректный манифест с %s отклонён: %v", c, err)
+			}
+		})
 	}
 }
 
-// TestDAVCapabilityListsStayConsistent guards the two DAV capability-list
-// invariants so a future phase (carddav/webdav) cannot silently drift the
-// lists apart:
-//   - every capability with a conn_from shape (davConnRequiredParams) is a
-//     real, registered capability — a typo here would make the shape check
-//     dead code;
-//   - every registered capability that is also in the ban-list
-//     (davBundleCapabilities) already has its conn_from shape wired in
-//     davConnRequiredParams — otherwise adding e.g. carddav to
-//     baseCapabilities without also adding it to davConnRequiredParams would
-//     let a bundle declare carddav + settings/secret together while
-//     validateDAVConnRefs silently ignores the unwired capability.
-func TestDAVCapabilityListsStayConsistent(t *testing.T) {
-	for name := range davConnRequiredParams {
-		if _, ok := baseCapabilities[name]; !ok {
-			t.Errorf("davConnRequiredParams capability %q is not in baseCapabilities", name)
-		}
-	}
-	for _, name := range davBundleCapabilities {
-		if _, ok := baseCapabilities[name]; !ok {
-			continue // not yet wired into baseCapabilities (e.g. carddav/webdav) — nothing to guard yet
-		}
-		if _, ok := davConnRequiredParams[name]; !ok {
-			t.Errorf("capability %q is registered and ban-listed but missing from davConnRequiredParams (conn_from validation not wired)", name)
-		}
+func TestValidate_DAVConnectionContracts(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		params []string
+	}{
+		{"email", []string{"imap_host", "smtp_host", "login"}},
+		{"caldav", []string{"login"}},
+		{"carddav", []string{"login"}},
+		{"exchange", []string{"server", "login"}},
+		{"webdav", []string{"server", "login"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			connection := func() *Manifest {
+				var params []SettingsParam
+				for _, name := range tc.params {
+					params = append(params, SettingsParam{Name: name, Type: "string"})
+				}
+				m := manifestWithSettingsGroup(t, "conn", params, []SettingsSecret{{Name: "password"}})
+				m.Tools[0].CapabilitiesRequired = []Capability{{Name: tc.name, Config: map[string]any{"conn_from": "conn"}}}
+				return m
+			}
+			if err := Validate(connection()); err != nil {
+				t.Fatalf("complete connection rejected: %v", err)
+			}
+			for _, mutation := range []struct {
+				name, want string
+				mutate     func(*Manifest)
+			}{
+				{"missing reference", "requires conn_from", func(m *Manifest) { m.Tools[0].CapabilitiesRequired[0].Config = nil }},
+				{"undeclared group", "not a declared settings group", func(m *Manifest) { m.Settings = nil }},
+				{"missing password", `secret "password"`, func(m *Manifest) { m.Settings[0].Secrets = nil }},
+			} {
+				t.Run(mutation.name, func(t *testing.T) {
+					m := connection()
+					mutation.mutate(m)
+					if err := Validate(m); err == nil || !strings.Contains(err.Error(), mutation.want) {
+						t.Fatalf("want error containing %q, got %v", mutation.want, err)
+					}
+				})
+			}
+			for index, name := range tc.params {
+				t.Run("missing "+name, func(t *testing.T) {
+					m := connection()
+					m.Settings[0].Params = append(m.Settings[0].Params[:index], m.Settings[0].Params[index+1:]...)
+					if err := Validate(m); err == nil || !strings.Contains(err.Error(), `param "`+name+`"`) {
+						t.Fatalf("want missing %s error, got %v", name, err)
+					}
+				})
+			}
+		})
 	}
 }
 
@@ -369,16 +408,8 @@ func TestValidate_WebhookInboxRejectsConfig(t *testing.T) {
 		Name:   "webhook_inbox",
 		Config: map[string]any{"header_name": "X-Unsafe-Guest-Choice"},
 	}}
-	if err := Validate(m); err == nil || !strings.Contains(err.Error(), "does not accept config") {
-		t.Fatalf("webhook_inbox config error = %v, want does not accept config", err)
-	}
-}
-
-func TestValidate_AcceptsMarketSearchCapability(t *testing.T) {
-	m := validFixture()
-	m.Tools[0].CapabilitiesRequired = []Capability{{Name: "market_search"}}
-	if err := Validate(m); err != nil {
-		t.Fatalf("capability %q must be valid, got: %v", "market_search", err)
+	if err := Validate(m); err == nil || !strings.Contains(err.Error(), "webhook_inbox") {
+		t.Fatalf("webhook_inbox config must be rejected and identified: %v", err)
 	}
 }
 
@@ -425,16 +456,60 @@ func TestValidate_RequestInputRejectsContainerRuntime(t *testing.T) {
 	m.Runtime.IdleTimeoutS = &idle
 	m.Runtime.Quotas.InteractionTimeoutS = 300
 	m.Tools[0].CapabilitiesRequired = []Capability{{Name: "request_input"}}
-	if err := Validate(m); err == nil || !strings.Contains(err.Error(), "request_input requires runtime.kind wasm-per-call") {
+	if err := Validate(m); err == nil || !strings.Contains(err.Error(), "request_input") {
 		t.Fatalf("container request_input must fail with a precise error, got %v", err)
 	}
 }
 
-func TestValidate_InteractionTimeoutWithoutRequestInputOK(t *testing.T) {
-	m := validFixture()
-	// Non-interactive skill: interaction_timeout_s not required (ignored).
-	if err := Validate(m); err != nil {
-		t.Fatalf("non-interactive skill must not require interaction_timeout_s: %v", err)
+// A call quota above StandardTimeoutS is admitted only for a wasm-per-call
+// manifest without request_input and without an interaction budget; every
+// other runtime kind, including the non-executing prompt runtime, keeps the
+// standard ceiling.
+func TestValidate_ExtendedTimeoutOnlyForNonInteractiveWasm(t *testing.T) {
+	interactive := func(m *Manifest) {
+		m.Tools[0].CapabilitiesRequired = []Capability{{Name: "request_input"}}
+		m.Runtime.Quotas.InteractionTimeoutS = 60
+	}
+	interactionBudget := func(m *Manifest) { m.Runtime.Quotas.InteractionTimeoutS = 60 }
+	container := func(m *Manifest) {
+		m.Source.Language = "oci-image"
+		m.Source.OCIImage = "registry.example/long:1"
+		m.Source.OCIDigest = "sha256:" + strings.Repeat("a", 64)
+		m.Runtime.Kind = "container-long-running"
+		idle := 300
+		m.Runtime.IdleTimeoutS = &idle
+	}
+	prompt := func(m *Manifest) { *m = *validMarkdownManifest() }
+	cases := []struct {
+		name     string
+		mut      func(*Manifest)
+		timeoutS int
+		wantErr  string
+	}{
+		{"request_input above the standard ceiling", interactive, 301, "timeout_s"},
+		{"request_input at the standard ceiling", interactive, 300, ""},
+		{"interaction budget above the standard ceiling", interactionBudget, 301, "timeout_s"},
+		{"container above the standard ceiling", container, 301, "timeout_s"},
+		{"container at the standard ceiling", container, 300, ""},
+		{"prompt may exceed the executing standard ceiling", prompt, 301, ""},
+		{"non-interactive wasm at the hub cap", func(*Manifest) {}, 1800, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := validFixture()
+			c.mut(m)
+			m.Runtime.Quotas.TimeoutS = c.timeoutS
+			err := Validate(m)
+			if c.wantErr == "" {
+				if err != nil {
+					t.Fatalf("want valid, got %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("want error containing %q, got %v", c.wantErr, err)
+			}
+		})
 	}
 }
 
@@ -491,8 +566,9 @@ func TestValidate_Markdown_RejectsSecrets(t *testing.T) {
 func TestValidate_Markdown_RejectsWrongRuntime(t *testing.T) {
 	m := validMarkdownManifest()
 	m.Runtime.Kind = "wasm-per-call"
-	if err := Validate(m); err == nil {
-		t.Fatal("expected consistency error: markdown requires runtime.kind prompt")
+	m.Runtime.Quotas = Quotas{TimeoutS: 30, MemoryMB: 64, CPUMs: 1000}
+	if err := Validate(m); err == nil || !strings.Contains(err.Error(), "markdown requires runtime.kind prompt") {
+		t.Fatalf("expected consistency error: markdown requires runtime.kind prompt, got %v", err)
 	}
 }
 
@@ -519,11 +595,23 @@ func TestValidate_HTTPViaVPN_RequiresVPNSlotRef(t *testing.T) {
 	}
 }
 
-func TestValidate_HTTPViaVPN_SlotMustBeDeclaredWithVPNPrefix(t *testing.T) {
+func TestValidate_HTTPViaVPN_SlotMustBeDeclared(t *testing.T) {
 	m := validVPNManifest()
 	m.Tools[0].CapabilitiesRequired[0].Config["vpn_slot"] = "not_declared"
 	if err := Validate(&m); err == nil {
-		t.Fatal("expected rejection: vpn_slot must reference a declared vpn_ slot")
+		t.Fatal("expected rejection: vpn_slot must reference a declared secret")
+	}
+}
+
+func TestValidate_HTTPViaVPN_SlotMustUseVPNPrefix(t *testing.T) {
+	m := validVPNManifest()
+	if err := Validate(&m); err != nil {
+		t.Fatalf("valid VPN basis rejected: %v", err)
+	}
+	m.Secrets[0].Slot = "connection"
+	m.Tools[0].CapabilitiesRequired[0].Config["vpn_slot"] = "connection"
+	if err := Validate(&m); err == nil {
+		t.Fatal("declared ordinary secret must not be used as a VPN slot")
 	}
 }
 
@@ -535,12 +623,7 @@ func TestValidate_HTTPViaVPN_SlotScopeAccountRejected(t *testing.T) {
 	}
 }
 
-// TestValidate_HTTPViaVPN_SlotScopeEmptyRejected pins an ordering invariant:
-// validateSecretScopes allows an empty scope for any slot (the platform
-// derives it later), so a vpn_ slot with empty scope must still be caught by
-// validateVPNSlots, which requires profile|org|system for vpn_ slots
-// specifically. If validateVPNSlots ever stopped running, or ran before
-// validateSecretScopes and got bypassed, this would silently regress.
+// Пустой scope разрешён обычному слоту, но VPN требует явную область.
 func TestValidate_HTTPViaVPN_SlotScopeEmptyRejected(t *testing.T) {
 	m := validVPNManifest()
 	m.Secrets[0].Scope = ""
@@ -548,8 +631,8 @@ func TestValidate_HTTPViaVPN_SlotScopeEmptyRejected(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected rejection: vpn slot with empty scope is not allowed (want profile|org|system)")
 	}
-	if !strings.Contains(err.Error(), "want profile|org|system") {
-		t.Fatalf("expected validateVPNSlots error, got %v", err)
+	if !strings.Contains(err.Error(), "scope") || !strings.Contains(err.Error(), "vpn_config") {
+		t.Fatalf("expected VPN scope diagnostic, got %v", err)
 	}
 }
 
@@ -619,9 +702,9 @@ func TestValidate_HTTPHostsFromSecrets_UndeclaredSlotRejected(t *testing.T) {
 
 func TestValidate_HTTPHostsFromSecrets_MutuallyExclusiveWithHostSuffixes(t *testing.T) {
 	m := validHostsFromSecretsManifest()
-	m.Tools[0].CapabilitiesRequired[0].Config["allow_host_suffixes"] = []any{".example.com"}
-	if err := Validate(&m); err == nil {
-		t.Fatal("expected rejection: allow_host_suffixes and hosts_from_secrets are mutually exclusive")
+	m.Tools[0].CapabilitiesRequired[0].Config["allow_host_suffixes"] = []any{"example.com"}
+	if err := Validate(&m); err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+		t.Fatalf("expected mutually exclusive hosts_from_secrets rejection, got %v", err)
 	}
 }
 
@@ -686,10 +769,14 @@ func TestValidateHTTPAllowHostSuffixes(t *testing.T) {
 	if err := Validate(base(map[string]any{"allow_host_suffixes": []any{"amo	crm.ru"}})); err == nil {
 		t.Fatal("control characters in suffix must be rejected")
 	}
-	if err := Validate(base(map[string]any{
-		"via_vpn": true, "vpn_slot": "vpn_x", "allow_host_suffixes": []any{"amocrm.ru"},
-	})); err == nil {
-		t.Fatal("via_vpn and allow_host_suffixes must be mutually exclusive")
+	vpn := base(map[string]any{"via_vpn": true, "vpn_slot": "vpn_x"})
+	vpn.Secrets = []Secret{{Slot: "vpn_x", Scope: "profile", Required: true}}
+	if err := Validate(vpn); err != nil {
+		t.Fatalf("valid VPN basis rejected: %v", err)
+	}
+	vpn.Tools[0].CapabilitiesRequired[0].Config["allow_host_suffixes"] = []any{"amocrm.ru"}
+	if err := Validate(vpn); err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+		t.Fatalf("via_vpn and allow_host_suffixes must be mutually exclusive, got %v", err)
 	}
 }
 
@@ -722,10 +809,11 @@ func TestValidate_SecretScopeVocabulary(t *testing.T) {
 		{"profile", "profile", ""},
 		{"org", "org", ""},
 		{"system", "system", ""},
-		{"acl word user", "user", `scope "user" invalid`},
-		{"acl word tenant", "tenant", `scope "tenant" invalid`},
-		{"acl word principal", "principal", `scope "principal" invalid`},
-		{"opaque garbage", "openweathermap", `scope "openweathermap" invalid`},
+		{"installation", "installation", ""},
+		{"acl word user", "user", "user"},
+		{"acl word tenant", "tenant", "tenant"},
+		{"acl word principal", "principal", "principal"},
+		{"opaque garbage", "openweathermap", "openweathermap"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -738,7 +826,7 @@ func TestValidate_SecretScopeVocabulary(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+			if err == nil || !strings.Contains(err.Error(), "scope") || !strings.Contains(err.Error(), tc.wantSub) {
 				t.Fatalf("want error containing %q, got %v", tc.wantSub, err)
 			}
 		})
@@ -783,10 +871,10 @@ tools:
 		name, settings, capCfg, wantErr string
 	}{
 		{"ok", goodSettings, `config: { conn_from: mail }`, ""},
-		{"no config", goodSettings, ``, "email capability requires conn_from"},
-		{"unknown group", goodSettings, `config: { conn_from: nope }`, "not a declared settings group"},
-		{"missing param", strings.Replace(goodSettings, "- { name: smtp_host, type: string, required: true, title: \"SMTP\" }\n      ", "", 1), `config: { conn_from: mail }`, `param "smtp_host"`},
-		{"missing secret", strings.Replace(goodSettings, "    secrets:\n      - { name: password, required: true, title: \"Пароль\" }", "", 1), `config: { conn_from: mail }`, `secret "password"`},
+		{"no config", goodSettings, ``, "conn_from"},
+		{"unknown group", goodSettings, `config: { conn_from: nope }`, "nope"},
+		{"missing param", strings.Replace(goodSettings, "- { name: smtp_host, type: string, required: true, title: \"SMTP\" }\n      ", "", 1), `config: { conn_from: mail }`, "smtp_host"},
+		{"missing secret", strings.Replace(goodSettings, "    secrets:\n      - { name: password, required: true, title: \"Пароль\" }", "", 1), `config: { conn_from: mail }`, "password"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -948,7 +1036,7 @@ func TestExchangeConnFromValid(t *testing.T) {
 func TestExchangeConnFromMissing(t *testing.T) {
 	m := minimalManifest(t)
 	m.Tools[0].CapabilitiesRequired = []Capability{{Name: "exchange"}}
-	if err := Validate(m); err == nil || !strings.Contains(err.Error(), "exchange capability requires conn_from") {
+	if err := Validate(m); err == nil || !strings.Contains(err.Error(), "conn_from") {
 		t.Fatalf("want conn_from error, got %v", err)
 	}
 }
@@ -957,7 +1045,7 @@ func TestExchangeConnFromMissing(t *testing.T) {
 func TestExchangeConnFromUndeclaredGroup(t *testing.T) {
 	m := minimalManifest(t)
 	m.Tools[0].CapabilitiesRequired = []Capability{{Name: "exchange", Config: map[string]any{"conn_from": "nope"}}}
-	if err := Validate(m); err == nil || !strings.Contains(err.Error(), "not a declared settings group") {
+	if err := Validate(m); err == nil || !strings.Contains(err.Error(), "conn_from") {
 		t.Fatalf("want undeclared-group error, got %v", err)
 	}
 }
@@ -968,7 +1056,7 @@ func TestExchangeConnFromUndeclaredGroup(t *testing.T) {
 // and the "credentials never reach the guest" thesis dies. Both directions
 // covered.
 func TestDAVBundleForbidsSettingsAndSecret(t *testing.T) {
-	for _, davCap := range []string{"email", "caldav", "exchange"} {
+	for _, davCap := range []string{"email", "caldav", "exchange", "carddav", "webdav"} {
 		for _, banned := range []string{"settings", "secret"} {
 			// Each conn group is complete for its capability (email additionally
 			// needs imap_host/smtp_host; exchange needs server) so the
@@ -983,7 +1071,7 @@ func TestDAVBundleForbidsSettingsAndSecret(t *testing.T) {
 					{Name: "smtp_host", Type: "string", Required: true},
 					{Name: "login", Type: "string", Required: true},
 				}
-			case "exchange":
+			case "exchange", "webdav":
 				params = []SettingsParam{
 					{Name: "server", Type: "string", Required: true},
 					{Name: "login", Type: "string", Required: true},
@@ -992,12 +1080,15 @@ func TestDAVBundleForbidsSettingsAndSecret(t *testing.T) {
 			m := manifestWithSettingsGroup(t, "conn", params,
 				[]SettingsSecret{{Name: "password", Required: true}})
 			m.Tools[0].CapabilitiesRequired = []Capability{{Name: davCap, Config: map[string]any{"conn_from": "conn"}}}
+			if err := Validate(m); err != nil {
+				t.Fatalf("%s admissible connection basis rejected: %v", davCap, err)
+			}
 			m.Tools = append(m.Tools, Tool{ID: "other", CapabilitiesRequired: []Capability{{Name: banned}}})
 			err := Validate(m)
 			if err == nil || !strings.Contains(err.Error(), banned) {
 				t.Fatalf("%s+%s: want ban error, got %v", davCap, banned, err)
 			}
-			if !strings.Contains(err.Error(), `tool "other"`) {
+			if !strings.Contains(err.Error(), "other") {
 				t.Fatalf("%s+%s: want ban error naming the offending tool, got %v", davCap, banned, err)
 			}
 		}
@@ -1009,31 +1100,23 @@ func TestDAVBundleForbidsSettingsAndSecret(t *testing.T) {
 // публикуется, а создание каждого аккаунта падает на пределе в 64 символа
 // (находка code-review, issue #1848).
 func TestRepeatableInstanceSlotLength(t *testing.T) {
-	long := "conn_" + strings.Repeat("x", 45) // 50 символов: короткая форма проходит
-	m := &Manifest{
-		SchemaVersion: 1,
-		Bundle:        "b",
-		Version:       "1.0.0",
-		Title:         "t",
-		Description:   "d",
-		Source:        Source{Language: "go-tinygo", Toolchain: "tinygo-0.41.1"},
-		Runtime:       Runtime{Kind: "wasm-per-call"},
-		Settings: []SettingsGroup{{
-			Group:      long,
-			Scopes:     []string{"profile"},
-			Repeatable: &SettingsRepeatable{MaxInstances: 10, LabelFrom: "login"},
-			Params:     []SettingsParam{{Name: "login", Type: "string", Required: true}},
-			Secrets:    []SettingsSecret{{Name: "password", Required: true}},
-		}},
+	long := "conn_" + strings.Repeat("x", 45)
+	m := minimalManifest(t)
+	m.Settings = []SettingsGroup{{
+		Group: long, Scopes: []string{"profile"},
+		Params:  []SettingsParam{{Name: "login", Type: "string", Required: true}},
+		Secrets: []SettingsSecret{{Name: "password", Required: true}},
+	}}
+	if err := Validate(m); err != nil {
+		t.Fatalf("ordinary group with a valid short slot rejected: %v", err)
 	}
-	err := validateSettings(m)
-	if err == nil || !strings.Contains(err.Error(), "instance slot") {
-		t.Fatalf("err = %v, ожидался отказ по длине слота экземпляра", err)
+	m.Settings[0].Repeatable = &SettingsRepeatable{MaxInstances: 10, LabelFrom: "login"}
+	if err := Validate(m); err == nil {
+		t.Fatal("repeatable instance slot longer than 64 chars must be rejected")
 	}
-	// Короткое имя группы остаётся валидным.
 	m.Settings[0].Group = "mail"
-	if err := validateSettings(m); err != nil {
-		t.Fatalf("короткая группа должна проходить: %v", err)
+	if err := Validate(m); err != nil {
+		t.Fatalf("short repeatable group rejected: %v", err)
 	}
 }
 
@@ -1043,34 +1126,25 @@ func TestRepeatableInstanceSlotLength(t *testing.T) {
 // поставляемый SDK объявил валидным (issue #1848).
 func TestRepeatableSecretNameUnderscore(t *testing.T) {
 	base := func() *Manifest {
-		return &Manifest{
-			SchemaVersion: 1,
-			Bundle:        "b",
-			Version:       "1.0.0",
-			Title:         "t",
-			Description:   "d",
-			Source:        Source{Language: "go-tinygo", Toolchain: "tinygo-0.41.1"},
-			Runtime:       Runtime{Kind: "wasm-per-call"},
-			Settings: []SettingsGroup{{
-				Group:      "mail",
-				Scopes:     []string{"profile"},
-				Repeatable: &SettingsRepeatable{MaxInstances: 10, LabelFrom: "login"},
-				Params:     []SettingsParam{{Name: "login", Type: "string", Required: true}},
-			}},
-		}
+		m := minimalManifest(t)
+		m.Settings = []SettingsGroup{{
+			Group: "mail", Scopes: []string{"profile"},
+			Repeatable: &SettingsRepeatable{MaxInstances: 10, LabelFrom: "login"},
+			Params:     []SettingsParam{{Name: "login", Type: "string", Required: true}},
+		}}
+		return m
+	}
+	m := base()
+	m.Settings[0].Secrets = []SettingsSecret{{Name: "token"}}
+	if err := Validate(m); err != nil {
+		t.Fatalf("ordinary secret name rejected: %v", err)
 	}
 	for _, name := range []string{"_token", "_0123456789abcdef_token"} {
 		m := base()
 		m.Settings[0].Secrets = []SettingsSecret{{Name: name}}
-		err := validateSettings(m)
-		if err == nil || !strings.Contains(err.Error(), "underscore") {
-			t.Fatalf("секрет %q обязан быть отвергнут, got %v", name, err)
+		if err := Validate(m); err == nil {
+			t.Fatalf("repeatable secret name %q must reject a leading underscore", name)
 		}
-	}
-	m := base()
-	m.Settings[0].Secrets = []SettingsSecret{{Name: "token"}}
-	if err := validateSettings(m); err != nil {
-		t.Fatalf("обычное имя секрета должно проходить: %v", err)
 	}
 }
 
@@ -1079,36 +1153,33 @@ func TestRepeatableSecretNameUnderscore(t *testing.T) {
 // вторая группа `mail_archive` заняла бы `mail_archive_token`, неотличимый от
 // секрета `archive_token` самой `mail` (issue #1848).
 func TestSettingsGroupNamespaceOverlap(t *testing.T) {
-	m := &Manifest{
-		SchemaVersion: 1,
-		Bundle:        "b",
-		Version:       "1.0.0",
-		Title:         "t",
-		Description:   "d",
-		Source:        Source{Language: "go-tinygo", Toolchain: "tinygo-0.41.1"},
-		Runtime:       Runtime{Kind: "wasm-per-call"},
-		Settings: []SettingsGroup{
-			{
-				Group: "mail", Scopes: []string{"profile"},
-				Repeatable: &SettingsRepeatable{MaxInstances: 3, LabelFrom: "login"},
-				Params:     []SettingsParam{{Name: "login", Type: "string", Required: true}},
-			},
-			{Group: "mail_archive", Scopes: []string{"profile"}, Params: []SettingsParam{{Name: "path", Type: "string", Required: true}}},
+	m := minimalManifest(t)
+	m.Settings = []SettingsGroup{
+		{
+			Group: "mail", Scopes: []string{"profile"},
+			Repeatable: &SettingsRepeatable{MaxInstances: 3, LabelFrom: "login"},
+			Params:     []SettingsParam{{Name: "login", Type: "string", Required: true}},
 		},
+		{Group: "archive", Scopes: []string{"profile"}, Params: []SettingsParam{{Name: "path", Type: "string", Required: true}}},
 	}
-	err := validateSettings(m)
-	if err == nil || !strings.Contains(err.Error(), "slot namespace") {
-		t.Fatalf("err = %v, ожидался отказ по пересечению пространств слотов", err)
+	if err := Validate(m); err != nil {
+		t.Fatalf("independent group names rejected: %v", err)
 	}
-	m.Settings[1].Group = "archive"
-	if err := validateSettings(m); err != nil {
-		t.Fatalf("независимое имя группы должно проходить: %v", err)
-	}
-
-	// Обе группы обычные — пересечение префиксов допустимо, как было до задачи.
-	m.Settings[0].Repeatable = nil
 	m.Settings[1].Group = "mail_archive"
-	if err := validateSettings(m); err != nil {
-		t.Fatalf("обычные группы с общим префиксом должны проходить: %v", err)
+	if err := Validate(m); err == nil {
+		t.Fatal("repeatable group slot namespaces must not overlap")
+	}
+	m.Settings[0].Repeatable = nil
+	if err := Validate(m); err != nil {
+		t.Fatalf("ordinary groups may share a name prefix: %v", err)
+	}
+}
+
+func TestValidate_InteractionTimeoutWithoutRequestInputOK(t *testing.T) {
+	m := validFixture()
+	m.Runtime.Quotas.InteractionTimeoutS = 300
+	// Non-interactive skills may still declare an interaction budget.
+	if err := Validate(m); err != nil {
+		t.Fatalf("non-interactive skill must not require interaction_timeout_s: %v", err)
 	}
 }

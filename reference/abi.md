@@ -40,7 +40,7 @@ function: cap_call
 ## Флаги сборки (заморожены)
 
 ```
-tinygo build -o out.wasm -target=wasm-unknown -buildmode=c-shared -scheduler=none .
+GOEXPERIMENT=nojsonv2 tinygo build -o out.wasm -target=wasm-unknown -buildmode=c-shared -scheduler=none .
 ```
 
 > Эту команду с замороженными флагами запускает серверный publish/prepublish
@@ -53,9 +53,12 @@ tinygo build -o out.wasm -target=wasm-unknown -buildmode=c-shared -scheduler=non
 | `-buildmode=c-shared`      | Reactor-модуль: имеет `_initialize` вместо `_start`; хаб вызывает `_initialize` однократно |
 | `-scheduler=none`          | Синхронный гость, без планировщика горутин |
 
-Тулчейн: **`tinygo-0.41.1`** (первая ветка 0.41.x, собранная на Go 1.26).
-Строка `tinygo-0.41.1` является частью ключа кеша сборки — смена тулчейна инвалидирует
-все кешированные артефакты.
+Тулчейн: **`tinygo-0.44.0`** (серверный компилятор, используемый с Go 1.27.4).
+Строка `tinygo-0.44.0` является частью ключа кеша сборки: новая версия
+компилятора даёт отдельный ключ для следующих сборок исходников. Уже
+опубликованный WASM продолжает исполняться. Сервер задаёт
+`GOEXPERIMENT=nojsonv2` для сохранения совместимой с TinyGo реализации
+`encoding/json` при сборке Go 1.27.4.
 
 ---
 

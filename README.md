@@ -12,6 +12,10 @@ SDK для авторов программных навыков (скиллов)
 5. Проверь и упакуй: `skillgen validate manifest.yaml`, `skillgen check .`, `skillgen pack .`.
 6. Загрузи `manifest.yaml` + `source.zip` на платформе.
 
+После `init` сверь `source.toolchain` в `manifest.yaml` с установкой Искры.
+Этот SDK создаёт каркас для `tinygo-0.44.0`. Конкретную ревизию SDK можно
+установить из каталога с его `go.mod` командой `GOWORK=off go install ./cmd/skillgen`.
+
 Пошагово для coding-агента — в `AGENTS.md` / `CLAUDE.md`.
 
 ## Проверка перед публикацией
@@ -42,6 +46,16 @@ SDK для авторов программных навыков (скиллов)
   может потребовать ещё один remote feedback cycle; это сознательная цена за
   один authoritative compiler.
 
+Текущий серверный compiler — TinyGo 0.44.0 с Go 1.27.4 и
+`GOEXPERIMENT=nojsonv2`; guest-модули сохраняют язык `go 1.26`. Для обновления
+навыка подайте исходники через SkillFactory: подача из чата получит текущий
+`source.toolchain`, а загрузку архива с другим значением платформа отклонит
+до создания заявки. Прямая подача в MCPHub требует
+`source.toolchain: tinygo-0.44.0`; native-сборка возвращает ошибку при
+несовпадении с установленным compiler, для Docker оператор выбирает
+соответствующий образ. Уже опубликованный WASM продолжает исполняться, смена
+compiler относится к новым сборкам исходников.
+
 ## Container-скиллы (oci-image): cap-client
 
 Скилл типа `oci-image` — MCP-сервер на stdio. Если хоть один его tool объявляет
@@ -70,7 +84,7 @@ _ = srv.Run(ctx, &mcp.IOTransport{Reader: c, Writer: c})
 - `cmd/skillgen` — генератор `mcphub_gen.go` из манифеста.
 - `capstdio/` — guest cap-client для container-скиллов (oci-image).
 - `examples/` — рабочие скиллы (manifest + TinyGo-исходник + тесты).
-- `reference/` — спека манифеста v1, 12 capabilities, frozen ABI, подмножество TinyGo.
+- `reference/` — спецификации манифеста v1, возможностей, ABI и подмножества TinyGo.
 
 ## Лицензия
 Apache-2.0 (см. `LICENSE`).

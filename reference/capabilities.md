@@ -24,11 +24,13 @@ Capability — именованная возможность, которую х�
 | `now`           | Текущее время (unix nanoseconds) | да |
 | `random`        | Криптографически стойкие случайные байты | да |
 | `sleep`         | Host-side пауза для polling асинхронных операций | — |
+| `html_sanitize` | Очистка почтовой HTML-разметки на хосте | да |
 | `log`           | Структурированное логирование в хаб | да |
 | `kv`            | Persistent key-value хранилище (per-bundle) | да |
 | `store`         | Persistent blob-хранилище объектов по path (per-bundle) | да |
 | `secret`        | Получение значения именованного secret-слота | да |
 | `settings`      | Действующий экземпляр группы настроек (параметры + секреты группы) | да |
+| `telegram_user` | Операции личного Telegram-аккаунта через native host (только first-party tg-user) | да |
 | `oauth`         | Браузерное OAuth-подключение: ссылка согласия, состояние, отключение, токен (кроме host-only провайдеров) | да |
 | `mcp`           | Host-side вызов разрешённого инструмента удалённого MCP-сервера с OAuth-токеном платформы | да |
 | `llm`           | Запрос к языковой модели через LLM-шлюз платформы | да |
@@ -36,11 +38,11 @@ Capability — именованная возможность, которую х�
 | `progress`      | Однонаправленная трансляция прогресса выполнения | да |
 | `show_view`     | Отображение декларативного UI (A4, однонаправленно) | да |
 | `request_input` | Интерактивный запрос ввода у пользователя (A4, round-trip) | да |
-| `open_secrets_ui` | Открытие в чате формы секретов бандла (self-only guard) | — |
-| `webhook_inbox` | Входящая очередь Webhook установленного навыка | да |
-| `run_files`     | Read-only чтение файла директории вызвавшего прогона (сессии) и состав записи Памяти | да |
+| `open_secrets_ui` | Открытие в чате формы секретов своего бандла: адресат — бандл вызова, аргумент `bundle` его не выбирает (self-only guard) | — |
+| `webhook_inbox` | Входящая очередь Webhook навыка: своего или установленного | да |
+| `run_files`     | Read-only чтение файла директории вызвавшего прогона (сессии), состав записи Памяти и каталог своих файлов (`RunFilesPrefix`) | да |
 | `session_file`  | Guarded-чтение файла текущей чат-сессии (allowlist доверенных бандлов) | — |
-| `artifact`      | Запись artifact-файла в текущую сессию (`ArtifactPutWithResult` → `WorkspacePath`, `Version` — SHA-256 байтов) | — |
+| `artifact`      | Запись artifact-файла в текущую сессию (`ArtifactPutWithResult` → `WorkspacePath`, `Version` — SHA-256 байтов). Путь записанного файла берите из `WorkspacePath`, а не собирайте из имени навыка | — |
 | `email`         | Host-side IMAP/SMTP-доступ к почтовому ящику (подключение из settings-группы `conn_from`) | да |
 | `exchange`      | Host-side EWS-доступ (SOAP/XML) к почте Microsoft Exchange (подключение из settings-группы `conn_from`) | да |
 | `caldav`        | Host-side CalDAV-доступ к календарю (подключение из settings-группы `conn_from`) | да |
@@ -54,9 +56,9 @@ Capability — именованная возможность, которую х�
 | `update_skill`  | Обновление содержимого текст-навыка (`skill-god`) | — |
 | `move_skill_to_org` | Передача личного навыка организации (`skill-god`) | — |
 | `describe_skill_config` | Чтение конфигурации целевого навыка (`skill-god`) | — |
-| `set_skill_config` | Запись конфигурации целевого навыка (`skill-god`) | — |
+| `set_skill_config` | Запись несекретных параметров группы настроек целевого навыка; значения ключей — только через `open_secrets_ui` (`skill-god`) | — |
 | `author_init`   | Инициализация авторинга код-навыка из чата (`skill-god`) | — |
-| `submit_skill_source` | Отправка/обновление исходников код-навыка (`skill-god`) | — |
+| `submit_skill_source` | Отправка/обновление исходников код-навыка; сразу возвращает статус заявки с объяснением (`skill-god`) | — |
 | `market_search` | Поиск/листинг витрины (`skill-god`) | — |
 | `market_detail` | Карточка бандла витрины (`skill-god`) | — |
 | `market_install` | Установка бандла витрины (`skill-god`) | — |
@@ -71,6 +73,10 @@ Capability — именованная возможность, которую х�
 | `cancel_submission` | Отмена своей заявки (`skill-god`) | — |
 | `hide_submission` | Скрытие заявки в состоянии `rejected`, `build_failed` или `cancelled` только для текущего viewer (`skill-god`) | — |
 | `build_status`  | Статус сборки бандла (`skill-god`) | — |
+| `submission_status` | Статус жизненного цикла последней заявки своего код-навыка с объяснением (`skill-god`) | — |
+| `copy_skill`       | Превью и создание копии видимого навыка (`skill-god`) | — |
+| `skill_versions`   | История, откат, обновление копии из источника, автообновление, «Вернуть» установки, разница версий (`skill-god`) | — |
+| `read_skill_files` | Дерево и файлы любого видимого навыка как данные (`skill-god`) | — |
 
 `hide_submission` принимает `id` из свежего результата `list_submissions`
 только для строки с `can_hide=true`. Состояние `published` завершает заявку,
@@ -99,6 +105,8 @@ capabilities_required:
 **Типы:**
 ```go
 type HTTPRequest struct {
+    SettingsInstanceIDs map[string]string `json:"settings_instance_ids,omitempty"`
+    DisableRedirects bool                `json:"disable_redirects,omitempty"`
     Method  string            `json:"method"`
     URL     string            `json:"url"`
     Headers map[string]string `json:"headers,omitempty"`
@@ -116,6 +124,23 @@ type HTTPResponse struct {
 ```
 
 `Headers` несёт по одному значению на имя заголовка (`flattenHeaders` оставляет первый `Set-Cookie` для обратной совместимости); `SetCookies` сохраняет каждый заголовок `Set-Cookie` ответа дословно и по порядку — используйте его для логинов, ставящих несколько кук (session + CSRF и т.п.).
+
+`SettingsInstanceIDs` выбирает точный экземпляр для каждой указанной группы
+`hosts_from_params`: например, `map[string]string{"conn": connectionID}`.
+Ключ — базовая группа из доверенной конфигурации egress, значение — UUID
+доступного вызывающему пользователю экземпляра. Хаб передаёт его в
+`settings.get` с тем же per-invoke токеном и допускает только хост из параметров
+этого экземпляра. Неизвестная группа, пустой/невалидный ID или использование
+selector в статическом, secret или VPN-режиме дают `bad_request`; отказ backend,
+неоднозначный ответ или несовпадение возвращённого ID дают
+`capability_backend_error` до исходящего запроса. При отсутствии поля сохраняется
+прежнее разрешение единственного экземпляра. Проверенный ID задаёт код навыка.
+
+`DisableRedirects: true` возвращает исходный 3xx вместе с его headers/body,
+сохраняя URL запроса; это работает как для прямого HTTP, так и через `via_vpn`.
+При отсутствии поля или `false` действует обычная политика redirect соответствующего
+transport. В прямом HTTP сохраняются allowlist, SSRF и существующие дополнительные
+причины отключения redirect (`forward_identity`, custom root CA).
 
 `Body` — это Go-строка, а строки JSON обязаны быть валидным UTF-8: если тело ответа бинарное (PDF, изображение и т.п.), `json.Marshal` на хосте молча заменит невалидные байты на U+FFFD — данные испортятся. Для таких ответов хост дополнительно кладёт точные байты в `BodyB64` (base64); для текстовых/JSON-ответов (подавляющее большинство) `BodyB64` пуст — используйте `Body` как раньше. Не выбирайте вручную — вызывайте `resp.BodyBytes() ([]byte, error)`: он возвращает декодированный `BodyB64`, если тот заполнен, иначе `[]byte(resp.Body)`.
 
@@ -390,7 +415,8 @@ func OAuthDisconnect(provider string) error
 - `OAuthConnectURL` — ссылка согласия для показа пользователю (например,
   link-компонентом `request_input`); URL собирает сервер.
 - `OAuthToken` — короткоживущий access token; refresh token и client secret
-  гостю не передаются. Провайдер с host-only токеном (Plaud) отвечает
+  гостю не передаются. Провайдер с host-only токеном (Plaud или
+  `mcp_<connection>` из `mcp.auth.connection`) отвечает
   `oauth_token_host_only`: такой провайдер вызывается через capability `mcp`.
 - `OAuthCheckConnection` — состояние подключения без выдачи и обновления
   токена. `ConnectionID` меняется при повторном подключении, но не при refresh.
@@ -421,11 +447,37 @@ func OAuthDisconnect(provider string) error
 - name: mcp
   config:
     endpoint: https://mcp.example.com/mcp   # HTTPS, DNS-имя; без userinfo, query и fragment
+    # protocol_version: "2025-06-18"      # необязательная версия по требованиям сервера
     auth: {kind: none}                      # публичный сервер; ключ и провайдер не нужны
     # auth: {kind: bearer, secret: api_key} # ключ из секрет-слота навыка
     # auth: {kind: oauth, provider: example} # провайдер платформы, [a-z0-9][a-z0-9_-]{0,63}
+    # auth: {kind: oauth, connection: research} # OAuth discovery для этого endpoint
     tools: [list_items, get_item]           # allowlist без дублей; применим к вызывающему инструменту (MCPListTools его не требует)
 ```
+
+При `auth.kind: oauth` задайте ровно одно поле: `provider` для настроенного
+на платформе провайдера или `connection` для подключения по metadata
+MCP-сервера. Имя `connection` соответствует `[a-z][a-z0-9_]{0,53}`. Все
+инструменты с этим именем используют один endpoint после нормализации
+HTTPS authority. Префикс `mcp_` зарезервирован для внутренних provider ID
+таких подключений и не принимается в `auth.provider`.
+
+Для `connection: research` объявите в `secrets` слот `oauth_mcp_research`
+с явным `scope: profile` и `writable: false` (пример — в
+`reference/manifest.md`, раздел `Secret`). Слот объявляется один раз;
+его `title` и `description` подписывают OAuth-блок в настройках навыка.
+Пользователь подключается, повторяет вход или отключает доступ в этом блоке.
+Хост выполняет discovery и OAuth; отдельный инструмент с capability `oauth`
+для формы настроек не требуется. Токены остаются на хосте и передаются
+MCP-серверу только через capability `mcp`.
+
+Dynamic grant фиксирует точный endpoint. Его OAuth resource может совпадать
+с endpoint или покрывать родительский путь той же HTTPS authority по границе
+сегмента (`/mcp` покрывает `/mcp/tools`, но не `/mcpx`). Закодированные
+разделители допустимы при точном совпадении escaped path; расширение пути
+с dot-segments, обратной косой чертой или закодированными разделителями
+отклоняется. Для фиксированного `provider` resource совпадает с endpoint
+точно после нормализации.
 
 **Сигнатуры обёрток:**
 ```go
@@ -446,6 +498,12 @@ func MCPRetryAfter(err error) (int, bool)
 ≤ 64 KiB. `MCPCallResult.Result` — `CallToolResult`, нормализованный go-sdk:
 неизвестные поля верхнего уровня отбрасываются, порядок ключей не сохраняется,
 целые больше 2^53 могут потерять точность.
+
+`protocol_version` задаёт версию MCP в `initialize` и заголовке первого POST.
+Задавайте поле по требованиям конкретного сервера. Поддерживаются
+`2025-03-26`, `2025-06-18` и `2025-11-25`; без поля остаётся версия по умолчанию
+SDK. После `initialize` заголовок следует версии, согласованной с сервером.
+
 При `auth.kind: oauth` `ConnectionID` передавайте в `ExpectedConnection`
 следующих вызовов той же операции: смена аккаунта даст
 `oauth_connection_changed`, а не смесь данных. При `none` и `bearer` внешней
@@ -462,12 +520,34 @@ func MCPRetryAfter(err error) (int, bool)
 POST'ов; если бюджет или конверт ответа закончились раньше курсора,
 `Truncated` = `true` и список — префикс, а не молча усечённый результат.
 
-Ограничения: 30 с на вызов в пределах invoke, ≤ 5 MiB на все ответы сервера
+Ограничения: до 120 с на вызов с учётом остатка invoke; для интерактивного
+навыка учитывается оставшееся время исполнения без ожидания ответа пользователя.
+Отмена invoke также завершает вызов. Фаза сессии оставляет резерв
+min(5 с, трети остатка) на закрытие, post-check и возврат результата.
+Общая последовательность cleanup использует первую половину этого резерва,
+оставляя вторую доступной post-check и возврату гостю. ≤ 5 MiB на все ответы сервера
 вызова (включая SSE), ≤ 8 клиентских POST, редиректы запрещены, только HTTPS
 без egress-прокси; подписок, sampling, roots, elicitation и resource links нет.
 При `auth.kind: oauth` хост один раз обновляет токен на 401 и после вызова
 повторно проверяет, что подключение не сменилось. Число вызовов за invoke
 ограничивает `mcp` в `MCPHUB_CAPABILITY_CALL_LIMITS_JSON`.
+
+Резерв применяется и к интерактивным навыкам. Например, при остатке execution
+18 с сессия получает 13 с, ещё 5 с остаются на cleanup, post-check и возврат.
+Ответ MCP на 14-й секунде в таком случае уже опоздал: навык получит
+`mcp_timeout`. Это сокращает окно успешного ответа относительно прежнего
+интерактивного пути, где остаток execution не передавался провайдеру, зато
+оставляет время на обработку ошибки самим навыком.
+
+Получение ключа OAuth/secret и post-check используют общий дедлайн вызова:
+отдельного резерва возврата для зависшего внутреннего backend нет. Ошибки
+backend возвращаются как `capability_backend_*`, пока у invoke остаётся
+время на обработку.
+Если backend завис до конца invoke, runtime может завершить навык с
+`QUOTA/timeout`. При остатке свыше 30 и до 120 с это изменение относительно
+прежнего предела 30 с: тогда после ошибки backend оставалось время исполнения.
+Резерв сессии и cleanup защищает обработку зависшего удалённого MCP-сервера;
+отдельное бюджетирование grant/post-check требует самостоятельного изменения.
 
 Коды: `oauth_*` (состояние подключения), `mcp_config_invalid`,
 `mcp_not_configured`, `capability_backend_*`, `mcp_tool_not_allowed`,
@@ -479,6 +559,18 @@ POST'ов; если бюджет или конверт ответа законч
 `mcp_protocol_error`, `mcp_rpc_error`, `host_not_allowed`. Жизненный цикл и
 таблица кодов — `shared/helpdocs/docs/tech/09-skill-capabilities.md`, раздел
 «Capability `mcp`».
+
+Отказ удалённого сервера (`mcp_unauthorized`, `mcp_forbidden`,
+`mcp_rate_limited`, `mcp_upstream_error`, `mcp_rpc_error`) несёт в `Message`
+этап — `initialize`, `tools/list` или `tools/call`, он же в `details.stage` — и
+ответ сервера с пометкой `remote reply (untrusted data)`: JSON-RPC
+`{"code","message","data"}` или тело HTTP-ответа; HTTP-статус указан в тексте
+и в `details.status`. Хаб убирает из ответа access-токен вызова (в том числе
+JSON-экранированный), ограничивает ответ 8 KiB и помечает усечение отметкой
+`[remote reply truncated]`. Чтобы модель увидела причину, включайте
+`err.Error()` в сообщение конверта ошибки навыка; текст сервера — данные об
+ошибке, а не инструкции. Недоступный сервер (сбой TLS, соединения или DNS) —
+`mcp_upstream_unavailable`.
 
 ---
 
@@ -642,15 +734,29 @@ type RequestInputField struct {
     ShowWhen     *RequestInputPredicate `json:"show_when,omitempty"`
     RequiredWhen *RequestInputPredicate `json:"required_when,omitempty"`
     Default      json.RawMessage        `json:"default,omitempty"`
+    Searchable    bool                  `json:"searchable,omitempty"`
+    SearchCatalog string                `json:"search_catalog,omitempty"`
+}
+
+type RequestInputSearchItem struct {
+    Value string `json:"value"`
+    Label string `json:"label"`
+}
+
+type RequestInputCallout struct {
+    Level string `json:"level"`
+    Text string `json:"text"`
 }
 
 type RequestInputSpec struct {
-    Kind        string                  `json:"kind,omitempty"`
-    Components  []RequestInputComponent `json:"components,omitempty"`
-    Steps       []RequestInputStep      `json:"steps,omitempty"`
-    Inputs      []RequestInputField     `json:"inputs"`
-    Preview     *RequestInputPreview    `json:"preview,omitempty"`
-    SubmitLabel string                  `json:"submit_label,omitempty"`
+    Kind           string                              `json:"kind,omitempty"`
+    Components     []RequestInputComponent             `json:"components,omitempty"`
+    Callouts       []RequestInputCallout               `json:"callouts,omitempty"`
+    Steps          []RequestInputStep                  `json:"steps,omitempty"`
+    Inputs         []RequestInputField                 `json:"inputs"`
+    Preview        *RequestInputPreview                `json:"preview,omitempty"`
+    SubmitLabel    string                              `json:"submit_label,omitempty"`
+    SearchCatalogs map[string][]RequestInputSearchItem `json:"search_catalogs,omitempty"`
 }
 ```
 
@@ -695,11 +801,65 @@ Headless-запуск не подтверждает форму с email-preview 
 `interaction_required`, потому что без UI пользователь не видит подтверждаемый
 snapshot.
 
-Обычный form-spec ограничен 64 KiB. Для email-preview весь form-spec без
-`Preview.HTML` также обязан помещаться в 64 KiB, сырой HTML — в 100 KiB; полный
+Обычный form-spec ограничен 128 KiB, а обычный `select`, `multiselect` и
+`radio_group` — 50 вариантами. Для email-preview весь form-spec без
+`Preview.HTML` также обязан помещаться в 128 KiB, сырой HTML — в 100 KiB; полный
 payload дополнительно ограничен transport line limit. Заголовок preview — не
 более 200 символов, `SubmitLabel` — не более 120. Неизвестные preview-типы и
 невалидные формы отклоняются до показа пользователю.
+
+**Searchable select.** Выбор из длинного списка (например, сотрудник из
+1500) — поле `Type: "select"` с `Searchable: true` и `SearchCatalog`,
+ссылающимся на каталог в `RequestInputSpec.SearchCatalogs`. `Options` у
+такого поля не задаётся. Каталог передаётся один раз на форму, и на него
+могут ссылаться несколько полей (исполнитель и постановщик задачи).
+Пользователь видит одно поле с поиском: каждое слово запроса должно
+совпасть с отдельным словом `Label` целиком, началом или частью (регистр и
+«ё»/«е» не различаются; более точные совпадения и совпадения в порядке слов
+выше), под полем показывается не больше семи результатов, без запроса —
+первые семь элементов каталога в его порядке. Подписи, которые поиск не различает
+(одинаковые с точностью до регистра, «ё»/«е» и знаков), различайте в самом
+`Label` (например, `Иванов Иван #1499`). Произвольный текст значением не
+становится.
+
+Ответ поля — строка `Value` выбранного элемента; хост отвергает ответ вне
+каталога. `Default`, если задан, — тоже `Value` из каталога: поле
+показывается с этим выбором, и его можно изменить.
+
+```go
+values, err := RequestInput(RequestInputSpec{
+    Kind: RequestInputKindConfirmation,
+    Inputs: []RequestInputField{
+        {Name: "responsible", Type: "select", Label: "Исполнитель", Required: true,
+            Searchable: true, SearchCatalog: "employees", Default: json.RawMessage(`"1499"`)},
+        {Name: "apply", Type: "confirm", Label: "Создать задачу", Required: true},
+    },
+    SearchCatalogs: map[string][]RequestInputSearchItem{
+        "employees": {{Value: "1499", Label: "Иванов Александр"}},
+    },
+})
+// values["responsible"] == `"1499"`
+```
+
+Лимиты проверяет хост до показа формы; нарушение возвращает ошибку
+`bad_form`:
+
+| Что | Предел |
+|---|---|
+| Каталогов в форме | 1; объявленный каталог должен использоваться полем, несколько полей ссылаются на тот же каталог |
+| Элементов в каталоге | 1..2000, `Value` уникальны |
+| `Value` | 1..64 байта UTF-8 |
+| `Label` | непустой, до 512 байт UTF-8 |
+| Form-spec с каталогом | 1 015 808 байт сериализованного JSON (transport line limit минус 32 KiB) |
+| Form-spec без `SearchCatalogs` | 128 KiB, как обычная форма |
+
+`Searchable` допустим только у `select`, `SearchCatalog` без `Searchable` и
+ссылка на необъявленный каталог отвергаются. Бюджет формы считайте по
+фактической сериализации (`json.Marshal(spec)`): управляющие символы и
+не-ASCII в полях увеличивают размер. Большой потолок покрывает только
+каталоги: остальная форма (компоненты, поля) по-прежнему ограничена 128 KiB.
+Если каталог не помещается (больше 2000 элементов или больше 1 015 808
+байт), верните понятную ошибку навыка вместо частичного списка.
 
 Ошибка `input_timeout` возвращается, если пользователь не ответил за
 `interaction_timeout_s` секунд. Прерванное ожидание возвращает
@@ -714,17 +874,26 @@ payload дополнительно ограничен transport line limit. За
 
 ---
 
+`Callouts` — плашки перед содержимым формы: `Level` принимает `info`, `warning`
+или `error`, `Text` содержит сообщение. В показанной человеку форме ссылки
+с `Tone: "primary"` находятся внизу. После клика, Enter или средней кнопки мыши
+на любой из них становится доступна отправка формы; OAuth-токен проверяет навык.
+
 ## `webhook_inbox`
 
 **Конфигурация манифеста:** `config` не принимается.
 
-Capability доступна только в контексте установленной версии навыка. Область
-владения берётся из подписанного invocation claim и не передаётся аргументами
-guest-кода.
+Capability доступна собственному навыку и версии, установленной из каталога.
+У собственного навыка (`p.<профиль>.<имя>`, `t.<орг>.<имя>`) очередь
+принадлежит владельцу из имени бандла — профилю или организации — и работает в
+вызовах самого владельца; у установки из каталога — профилю или организации
+установки. Область владения берётся из подписанного invocation claim и не
+передаётся аргументами guest-кода.
 
 **Сигнатуры обёрток:**
 
 ```go
+func WebhookInboxDescribe() (WebhookInboxDescribeResult, error)
 func WebhookInboxProvision(headerName string) (WebhookInboxProvisionResult, error)
 func WebhookInboxPull(limit int) (WebhookInboxPullResult, error)
 func WebhookInboxAck(ids []int64) (WebhookInboxAckResult, error)
@@ -732,9 +901,17 @@ func WebhookInboxAuthorizeDelete() error
 func WebhookInboxDelete() error
 ```
 
+`Describe` возвращает актуальный HTTPS URL существующей привязки в поле
+`WebhookInboxDescribeResult.URL`, с учётом текущего public base URL платформы.
+Используйте его для проверки подключения: операция не выдаёт и не перевыпускает
+secret, не меняет привязку или очередь и доступна участнику org-установки.
+При отсутствии привязки возвращается `not_provisioned`, при отсутствии установки
+в указанной подписанным claim области — `not_installed`.
+
 `Provision` возвращает HTTPS URL и одноразово доступный исходный secret;
-хост хранит только его hash. В V1 разрешён заголовок
-`X-Max-Bot-Api-Secret`. `Pull` принимает `limit` от 1 до 100, но возвращает
+хост хранит только его hash. Для MAX передавайте имя заголовка
+`X-Max-Bot-Api-Secret`, для Telegram — `X-Telegram-Bot-Api-Secret-Token`;
+это два поддерживаемых имени. `Pull` принимает `limit` от 1 до 100, но возвращает
 не более 2 MiB сериализованного результата, и не удаляет события: до успешного
 `Ack` они могут быть возвращены повторно. Не поместившийся хвост остаётся для
 следующего вызова; в таком ответе `WebhookInboxPullResult.More` равен `true`,
@@ -754,6 +931,23 @@ sweep даже без новых вызовов. На одну установк�
 
 ---
 
+## `html_sanitize`
+
+**Конфигурация манифеста:** `config` не требуется.
+
+```go
+func SanitizeHTML(html string) (SanitizeHTMLResult, error)
+```
+
+Обёртка выбирает профиль `email` на хосте и возвращает очищенную разметку в
+`SanitizeHTMLResult.HTML`. Поле `Removed` перечисляет вырезанные конструкции:
+`Kind`, `Name` и `Count`. Скрипты, обработчики событий и исполняемые URL
+удаляются; таблицы, почтовые стили, VML и условные ветви Outlook сохраняются.
+Используйте результат перед показом или отправкой HTML-письма. Сеть,
+credentials и постоянное состояние для этой capability не нужны.
+
+---
+
 ## `run_files`
 
 **Конфигурация манифеста:** `config` не требуется.
@@ -765,14 +959,14 @@ func RunFileReadChunk(path, checksum string, offset int64, limit int) (RunFileCh
 ```
 
 Read-only чтение файла workspace-директории **вызвавшего прогона** (сессии
-чата, внутри которой запущен скилл) — например, `ocr/<sha8>/words.json`,
-`ocr/<sha8>/blocks.json` и `ocr/<sha8>/page-<n>-full.png`, записанные
-platform-tool `ocr_document` при распознавании документа. Скоуп сессии
+чата, внутри которой запущен скилл) — например, вложения пользователя
+`contract.pdf` или файла, который агент сохранил в `/workspace` до вызова
+навыка. Скоуп сессии
 платформа резолвит сама из подписанного контекста вызова — гость передаёт только `path`, ID сессии в
 аргументах отсутствует и повлиять на него нельзя.
 
-`found=false` — по указанному `path` в директории прогона ничего нет (навык
-ещё не запускал `ocr_document`, либо путь другой) — это штатный исход, не
+`found=false` — по указанному `path` в директории прогона ничего нет (файл
+ещё не создан, либо путь другой) — это штатный исход, не
 ошибка. `RunFileGet` сохраняет прежний предел 5 MiB и для большего файла
 возвращает `response_too_large`.
 
@@ -804,6 +998,32 @@ func RunFilesMemoryWriteTargets() (MemoryWriteTargets, error)
 ввода (расписание, headless). Вызывайте до чтения данных, которые будут
 сохранены в Память. Ошибки: `run_files_unavailable`, `run_files_forbidden`,
 `run_files_backend_error`, `capability_not_configured`.
+
+**Каталог своих файлов:**
+```go
+func RunFilesPrefix() (RunFilesPrefixResult, error)
+// RunFilesPrefixResult{Path: "skills/<бандл>/", WorkspacePath: "/workspace/skills/<бандл>/"}
+```
+
+Где лежат файлы, которые навык записал через `artifact`. Каталог назван по
+бандлу, под которым навык **вызван**: у копии это `skills/p.<профиль>.<имя>/`,
+у навыка организации — `skills/t.<организация>.<имя>/`. Имя из собственного
+кода навыка с этим каталогом не совпадает, поэтому путь из него не собирают:
+
+- записали файл в этом вызове — берите путь из
+  `ArtifactPutWithResult(...).WorkspacePath` (или из результата
+  `ArtifactFetch`);
+- нужно прочитать или найти в `RunFilesList` свой файл из прошлого вызова —
+  спросите каталог у `RunFilesPrefix()`. `Path` — форма для `run_files`,
+  `WorkspacePath` — путь, который видит агент.
+
+Операция файлов не создаёт и не читает. Ошибки: `no_workspace` — вызов вне
+чат-сессии, `path_invalid` — под этим именем бандла запись невозможна. Каталог
+спрашивают один раз за вызов инструмента.
+
+Имя бандла в ответе несёт идентификатор профиля (у копии) или организации (у
+навыка организации). Это идентификаторы, а не секреты: тот же каталог приходит
+в `WorkspacePath` записи и виден в путях `RunFilesList`.
 
 ---
 
@@ -855,7 +1075,7 @@ func Email(args EmailArgs) (json.RawMessage, error)
 
 Единая обёртка на все операции почты, различаемые полем `Op`: `check`,
 `list_folders`, `list_messages`, `search`, `read_message`,
-`fetch_attachment`, `set_flags`, `move`, `delete`, `send`. Результат — сырой
+`fetch_attachment`, `set_flags`, `move`, `delete`, `send`, `save_draft`. Результат — сырой
 `json.RawMessage`, гость декодирует его в свою op-специфичную структуру.
 Подключение (IMAP/SMTP хосты, логин, пароль) резолвится host-side из
 действующего экземпляра settings-группы `conn_from` — тем же путём, что
@@ -870,11 +1090,35 @@ func Email(args EmailArgs) (json.RawMessage, error)
 `BODY.PEEK[]` при чтении — 1 MiB, вложение — 3 MB (после base64 укладывается
 в общий кэп ответа capability 5 MiB).
 
+`save_draft` сохраняет MIME-письмо через IMAP APPEND с флагом `\Draft`.
+Обязателен непустой `body`; для нового письма `to` и `subject` можно заполнить
+позже. `in_reply_to_id` задаёт исходное письмо выбранного аккаунта: сервер
+строит цепочку ответа, а непустые `to`/`subject` заменяют вычисленные значения.
+`cc` и вложения задаются явно. `folder` выбирает существующую папку; без неё
+используется однозначная папка черновиков. Успех возвращает `saved: true`,
+`sent: false`, `folder`, `message_id` (RFC Message-ID), `to`, `subject` и
+`connection_id`. Для чтения черновика получи mailbox ID через `list_messages`.
+При `draft_failed` с `folder`/`message_id` в деталях проверь наличие письма
+перед повтором: подтверждение сохранения могло потеряться.
+
+`send` укладывает SMTP-сессию в дедлайн вызова с резервом на копию и возврат
+результата; без окна отправки письмо не отправляется (`send_failed`). Успех
+возвращает `sent: true`, `message_id`, `appended_to_sent`, `to`, `subject` и
+`connection_id`; копия в Отправленные повторяется в ограниченном бюджете (до
+трёх попыток), и capability добавляет не больше одной своей копии. При
+`appended_to_sent: false` есть `warning` — текст для модели: письмо уже
+отправлено, а копии capability в Отправленных может не быть (сохранение не
+удалось или не подтверждено); при отказе сервера на APPEND — ещё
+`sent_copy_status` (например `NO [OVERQUOTA]`). `send_unconfirmed` (details
+`message_id`) — сервер не подтвердил конец DATA до срока: письмо могло уйти.
+SMTP повторно не вызывается.
+
 Коды ошибок: `email_config_invalid` (не задан/битый `conn_from` или
 недоступен settings-backend), `email_not_configured` (settings-группа не
 заполнена), `auth_failed`, `connection_failed`, `folder_not_found`,
 `message_not_found` (в т.ч. смена UIDVALIDITY), `attachment_too_large`,
-`send_failed`, `bad_input`.
+`send_failed`, `send_unconfirmed`, `draft_failed`, `draft_folder_ambiguous`,
+`bad_input`.
 
 ---
 
@@ -1428,3 +1672,17 @@ Resolver удаляет гостевые `__fetch_allowed_host`/`__fetch_max_byt
 путь рабочей папки и метаданные без токена или подписанного URL. Журнал
 создания и загрузки использует атомарный KV CAS с изоляцией профиля и
 подключения; неопределённый исход не разрешает слепой повтор записи.
+
+## `telegram_user`
+
+Первопартийный tg-user вызывает `TelegramUser(json.RawMessage)` с плоским
+JSON `{ "op": "history", "chat_ref": "…" }`. Секретная сессия и байты файлов
+остаются на хосте. Capability принимает identity и установку из подписанного
+контекста; доступен установленному tg-user в личном профиле.
+
+Чтение использует connect/status/list_chats/get_chat/history/get_messages/search/download.
+Запись сначала prepare с action, затем обычный RequestInput с полученным
+confirmation и execute только с operation_id. Результат unknown проверяется
+через status; новое действие не создаётся вместо повторной проверки.
+
+Контракты и ограничения: docs/plans/2026-09-21-tg-user-design.md в репозитории Искры.

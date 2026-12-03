@@ -1,0 +1,83 @@
+// copy_skill
+
+type copySkillArgs struct {
+	Bundle       string `json:"bundle"`
+	InstallScope string `json:"install_scope,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Name         string `json:"name,omitempty"`
+	Where        string `json:"where,omitempty"`
+	Preview      bool   `json:"preview"`
+}
+
+// CopySkillPreview describes the copy the caller would get of a visible skill.
+// Copyable is false when the skill cannot be copied and Blocker names the first
+// reason (service, system_key, system_settings, source_unavailable,
+// version_revoked, moderation_disabled, skill_limit_reached, forbidden).
+// Version is the source version the copy is made from; Where lists the places
+// the caller may choose ("personal", "org"; a place with no room or no rights
+// is left out); Connections are the connections to set up in the copy;
+// Carries lists, in preview order, the codes of what the skill has that
+// carries over to the copy (files, params, approval_auto, approval_ask, mode,
+// materials; never null, may be empty); SpecialRights tells whether the
+// special rights of the original carry over to the copy (the host lists them
+// in the skill card).
+type CopySkillPreview struct {
+	Copyable      bool     `json:"copyable"`
+	Blocker       string   `json:"blocker"`
+	Bundle        string   `json:"bundle"`
+	Version       string   `json:"version"`
+	SourceTitle   string   `json:"source_title"`
+	SuggestedName string   `json:"suggested_name"`
+	Title         string   `json:"title"`
+	Where         []string `json:"where"`
+	Connections   []string `json:"connections"`
+	Carries       []string `json:"carries"`
+	SpecialRights bool     `json:"special_rights"`
+}
+
+// CopySkillResult is the created copy: its bundle, first version, state and
+// whether it has connections to set up in the skill settings window. State is
+// "creating" until the catalog lists the copy on its next refresh.
+type CopySkillResult struct {
+	Bundle     string `json:"bundle"`
+	Version    string `json:"version"`
+	State      string `json:"state"`
+	NeedsSetup bool   `json:"needs_setup"`
+}
+
+// PreviewCopySkill returns the copy the caller would get of bundle without
+// creating anything. installScope "profile" or "org" selects an installation;
+// "" is the skill as the caller sees it.
+func PreviewCopySkill(bundle, installScope string) (CopySkillPreview, error) {
+	var out CopySkillPreview
+	args, merr := json.Marshal(copySkillArgs{Bundle: bundle, InstallScope: installScope, Preview: true})
+	if merr != nil {
+		return out, merr
+	}
+	res, env := capInvoke("copy_skill", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// CopySkill creates a copy of bundle titled title with the chat name name in
+// where ("personal" or "org"). Confirm the copy with the user first.
+func CopySkill(bundle, installScope, title, name, where string) (CopySkillResult, error) {
+	var out CopySkillResult
+	args, merr := json.Marshal(copySkillArgs{Bundle: bundle, InstallScope: installScope, Title: title, Name: name, Where: where})
+	if merr != nil {
+		return out, merr
+	}
+	res, env := capInvoke("copy_skill", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

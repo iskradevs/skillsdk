@@ -176,6 +176,7 @@ type MarketDetailCard struct {
 	AuthorName      string             `json:"author_name"`
 	Version         string             `json:"version"`
 	InstalledScopes []string           `json:"installed_scopes,omitempty"`
+	CanInstallOrg   bool               `json:"can_install_org,omitempty"`
 	Tools           []MarketDetailTool `json:"tools,omitempty"`
 	Capabilities    []string           `json:"capabilities,omitempty"`
 	SecretSlots     []string           `json:"secret_slots,omitempty"`
@@ -251,9 +252,12 @@ type MarketPublishRequest struct {
 
 // MarketPublish submits a skill the caller owns to the storefront, or updates
 // its existing listing, and returns the moderation request that was opened.
-func MarketPublish(bundle, category, summary string) (MarketPublishRequest, error) {
+// The listing summary comes from the skill's README.md, so the guest does not
+// send one. comment is an optional note for the moderator (up to 1000
+// characters); pass "" when the user gave none.
+func MarketPublish(bundle, category, comment string) (MarketPublishRequest, error) {
 	var out MarketPublishRequest
-	args, _ := json.Marshal(map[string]string{"bundle": bundle, "category": category, "summary": summary})
+	args, _ := json.Marshal(map[string]string{"bundle": bundle, "category": category, "comment": comment})
 	res, env := capInvoke("market_publish", args)
 	if env != nil {
 		return out, env

@@ -1,18 +1,35 @@
 // list_skills
 
+// SkillConnection is one connection of a skill returned by
+// ListSkillsWithConnections: the group title or slot label, the instance label
+// of a connection collection, the status (filled|connected|missing|login_error)
+// and who it is shared with (profile|org). Secret values never leave the host.
+type SkillConnection struct {
+	Title    string `json:"title"`
+	Identity string `json:"identity,omitempty"`
+	Status   string `json:"status"`
+	Scope    string `json:"scope"`
+}
+
 // SkillSummary is one skill the caller can manage, returned by ListSkills.
 // CanEdit/EditBlocker are the server's authoritative verdict on manage_skills
-// intent=update; Version comes from the catalog (registry).
+// intent=update; Version comes from the catalog (registry). Connections and
+// ConnectionsUnavailable are filled only by ListSkillsWithConnections;
+// ConnectionsUnavailable means the host could not read this skill's
+// configuration, so an empty Connections does not mean "no keys".
 type SkillSummary struct {
-	Bundle       string   `json:"bundle"`
-	Name         string   `json:"name"`
-	Level        string   `json:"level"`
-	Mode         string   `json:"mode"`
-	AllowedModes []string `json:"allowed_modes"`
-	IsAuthor     bool     `json:"is_author"`
-	Version      string   `json:"version"`
-	CanEdit      bool     `json:"can_edit"`
-	EditBlocker  string   `json:"edit_blocker,omitempty"`
+	Bundle                 string            `json:"bundle"`
+	Name                   string            `json:"name"`
+	Title                  string            `json:"title,omitempty"`
+	Level                  string            `json:"level"`
+	Mode                   string            `json:"mode"`
+	AllowedModes           []string          `json:"allowed_modes"`
+	IsAuthor               bool              `json:"is_author"`
+	Version                string            `json:"version"`
+	CanEdit                bool              `json:"can_edit"`
+	EditBlocker            string            `json:"edit_blocker,omitempty"`
+	Connections            []SkillConnection `json:"connections,omitempty"`
+	ConnectionsUnavailable bool              `json:"connections_unavailable,omitempty"`
 }
 
 // RecentSubmission is a caller's submission still on its way to the catalog.
@@ -26,16 +43,34 @@ type RecentSubmission struct {
 }
 
 // ListSkillsResult is the full list_skills payload. SubmissionsStatus is "ok"
-// when RecentSubmissions was checked and "unavailable" otherwise.
+// when RecentSubmissions was checked and "unavailable" otherwise;
+// ConnectionsStatus is set only by ListSkillsWithConnections: "ok",
+// "partial" when some skills carry ConnectionsUnavailable, or "unavailable"
+// when the host cannot read skill configuration at all.
 type ListSkillsResult struct {
 	Skills            []SkillSummary     `json:"skills"`
 	RecentSubmissions []RecentSubmission `json:"recent_submissions"`
 	SubmissionsStatus string             `json:"submissions_status"`
+	ConnectionsStatus string             `json:"connections_status,omitempty"`
 }
 
 // ListSkills returns the skills visible to the caller and in-flight publications.
 func ListSkills() (ListSkillsResult, error) {
 	res, env := capInvoke("list_skills", []byte(`{}`))
+	if env != nil {
+		return ListSkillsResult{}, env
+	}
+	var out ListSkillsResult
+	if err := json.Unmarshal(res, &out); err != nil {
+		return ListSkillsResult{}, err
+	}
+	return out, nil
+}
+
+// ListSkillsWithConnections is ListSkills plus each skill's Connections and
+// ConnectionsStatus: statuses and sharing level only, never secret values.
+func ListSkillsWithConnections() (ListSkillsResult, error) {
+	res, env := capInvoke("list_skills", []byte(`{"with_connections":true}`))
 	if env != nil {
 		return ListSkillsResult{}, env
 	}

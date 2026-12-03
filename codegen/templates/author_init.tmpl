@@ -5,14 +5,15 @@
 type AuthorInitResult struct {
 	SDK             string            `json:"sdk"`
 	CurrentManifest string            `json:"current_manifest,omitempty"`
-	CurrentFiles    map[string]string `json:"current_files,omitempty"`
+	SourceSnapshot string `json:"source_snapshot,omitempty"`
+ Files map[string][]byte `json:"files,omitempty"`
 }
 
 // AuthorInit primes the agent's context with the code-skill SDK. Pass updateOf to
 // also fetch the current source of an owned skill for editing ("" to create new).
-func AuthorInit(updateOf string) (AuthorInitResult, error) {
+func AuthorInit(updateOf, sourceSnapshot string, sourceFiles map[string]string, deleteFiles []string) (AuthorInitResult, error) {
 	var out AuthorInitResult
-	args, _ := json.Marshal(map[string]string{"update_of": updateOf})
+	args, _ := json.Marshal(map[string]any{"update_of": updateOf, "source_snapshot":sourceSnapshot,"source_files":sourceFiles,"delete_files":deleteFiles})
 	res, env := capInvoke("author_init", args)
 	if env != nil {
 		return out, env

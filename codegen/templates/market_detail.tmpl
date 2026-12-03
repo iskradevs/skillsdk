@@ -18,6 +18,7 @@ type MarketDetailCard struct {
 	AuthorName      string             `json:"author_name"`
 	Version         string             `json:"version"`
 	InstalledScopes []string           `json:"installed_scopes,omitempty"`
+	CanInstallOrg   bool               `json:"can_install_org,omitempty"`
 	Tools           []MarketDetailTool `json:"tools,omitempty"`
 	Capabilities    []string           `json:"capabilities,omitempty"`
 	SecretSlots     []string           `json:"secret_slots,omitempty"`

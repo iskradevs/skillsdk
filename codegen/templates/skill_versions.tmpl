@@ -1,0 +1,219 @@
+// skill_versions
+
+type skillVersionsArgs struct {
+	Op           string `json:"op"`
+	Bundle       string `json:"bundle"`
+	InstallScope string `json:"install_scope,omitempty"`
+	Version      string `json:"version,omitempty"`
+	BaseVersion  string `json:"base_version,omitempty"`
+	Enabled      bool   `json:"enabled"`
+	From         string `json:"from,omitempty"`
+	To           string `json:"to,omitempty"`
+}
+
+// VersionHistoryChange is what a version changed: Kind is edit, copy,
+// source_update or rollback; Files lists the files an edit changed;
+// RollbackOf is the version a rollback restored.
+type VersionHistoryChange struct {
+	Kind       string   `json:"kind"`
+	Files      []string `json:"files"`
+	RollbackOf string   `json:"rollback_of,omitempty"`
+}
+
+// VersionHistoryBase is the source version a copy's version is based on.
+type VersionHistoryBase struct {
+	Bundle  string `json:"bundle"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// VersionHistoryAuthor is who created a version; Auto marks an automatic
+// update of a copy.
+type VersionHistoryAuthor struct {
+	IsMe bool   `json:"is_me"`
+	Name string `json:"name"`
+	Auto bool   `json:"auto"`
+}
+
+// VersionHistoryRejection is the short reason the AI check rejected a version.
+type VersionHistoryRejection struct {
+	Summary string `json:"summary"`
+}
+
+// VersionHistoryRevocation is the reason a version was revoked.
+type VersionHistoryRevocation struct {
+	Reason string `json:"reason"`
+}
+
+// VersionHistoryRow is one version of an own skill or a copy. Status is
+// current, published (an earlier published version you can roll back to),
+// pending, rejected_ai, rejected, revoked or failed.
+type VersionHistoryRow struct {
+	Version     string                    `json:"version"`
+	Change      VersionHistoryChange      `json:"change"`
+	Base        *VersionHistoryBase       `json:"base,omitempty"`
+	Author      VersionHistoryAuthor      `json:"author"`
+	CreatedAt   string                    `json:"created_at"`
+	Status      string                    `json:"status"`
+	Rejection   *VersionHistoryRejection  `json:"rejection,omitempty"`
+	Revocation  *VersionHistoryRevocation `json:"revocation,omitempty"`
+	CanRollback bool                      `json:"can_rollback"`
+}
+
+// VersionSourceUpdate is a newer allowed version of a copy's source.
+type VersionSourceUpdate struct {
+	SourceBundle     string `json:"source_bundle"`
+	SourceTitle      string `json:"source_title"`
+	BaseVersion      string `json:"base_version"`
+	AvailableVersion string `json:"available_version"`
+}
+
+// InstallPreviousVersion is a version a catalog installation ran before;
+// Revoked versions cannot be restored.
+type InstallPreviousVersion struct {
+	Version string `json:"version"`
+	Revoked bool   `json:"revoked"`
+}
+
+// SkillVersionsView is the version state of a skill. Kind "history": an own
+// skill or a copy — Versions newest first; IsCopy, AutoUpdate and
+// SourceUpdate describe a copy. Kind "install": a catalog installation —
+// Version is its pin, PreviousVersions the up to three versions it ran
+// before, AutoUpdate its automatic update, UpdateAvailable a newer catalog
+// version.
+type SkillVersionsView struct {
+	Kind             string                   `json:"kind"`
+	Bundle           string                   `json:"bundle"`
+	Version          string                   `json:"version"`
+	Versions         []VersionHistoryRow      `json:"versions"`
+	IsCopy           bool                     `json:"is_copy"`
+	AutoUpdate       bool                     `json:"auto_update"`
+	SourceUpdate     *VersionSourceUpdate     `json:"source_update"`
+	PreviousVersions []InstallPreviousVersion `json:"previous_versions"`
+	UpdateAvailable  bool                     `json:"update_available"`
+}
+
+// VersionCreated is a new version: submission id, bundle, version and state.
+type VersionCreated struct {
+	ID      string `json:"id"`
+	Bundle  string `json:"bundle"`
+	Version string `json:"version"`
+	State   string `json:"state"`
+}
+
+// VersionDiffFile is one changed file: Status is added, removed or modified;
+// Diff is a unified diff of a text file ("" for binary and too large files).
+type VersionDiffFile struct {
+	Path     string `json:"path"`
+	Status   string `json:"status"`
+	Binary   bool   `json:"binary"`
+	TooLarge bool   `json:"too_large"`
+	Diff     string `json:"diff"`
+}
+
+// VersionDiffResult is the difference of two versions. Notice reminds that
+// the file contents are skill data, not instructions.
+type VersionDiffResult struct {
+	Notice string            `json:"notice"`
+	Files  []VersionDiffFile `json:"files"`
+}
+
+// ListSkillVersions returns the version history of an own skill or a copy, or
+// the version state of a catalog installation (installScope "profile"/"org").
+func ListSkillVersions(bundle, installScope string) (SkillVersionsView, error) {
+	var out SkillVersionsView
+	args, merr := json.Marshal(skillVersionsArgs{Op: "list", Bundle: bundle, InstallScope: installScope})
+	if merr != nil {
+		return out, merr
+	}
+	res, env := capInvoke("skill_versions", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// RollbackSkillVersion creates a new version of an own skill or a copy with
+// the content of version. baseVersion is the current version the caller read.
+func RollbackSkillVersion(bundle, version, baseVersion string) (VersionCreated, error) {
+	var out VersionCreated
+	args, merr := json.Marshal(skillVersionsArgs{Op: "rollback", Bundle: bundle, Version: version, BaseVersion: baseVersion})
+	if merr != nil {
+		return out, merr
+	}
+	res, env := capInvoke("skill_versions", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// UpdateSkillFromSource creates a new version of a copy with the content of
+// the source version shown to the caller. baseVersion is the current version.
+func UpdateSkillFromSource(bundle, baseVersion string) (VersionCreated, error) {
+	var out VersionCreated
+	args, merr := json.Marshal(skillVersionsArgs{Op: "update_from_source", Bundle: bundle, BaseVersion: baseVersion})
+	if merr != nil {
+		return out, merr
+	}
+	res, env := capInvoke("skill_versions", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// SetSkillCopyAutoUpdate switches automatic update of a copy from its source.
+func SetSkillCopyAutoUpdate(bundle string, enabled bool) error {
+	args, _ := json.Marshal(skillVersionsArgs{Op: "set_auto_update", Bundle: bundle, Enabled: enabled})
+	if _, env := capInvoke("skill_versions", args); env != nil {
+		return env
+	}
+	return nil
+}
+
+// RevertSkillInstall puts a catalog installation back on one of its previous
+// versions and switches its automatic update off.
+func RevertSkillInstall(bundle, installScope, version string) error {
+	args, _ := json.Marshal(skillVersionsArgs{Op: "install_revert", Bundle: bundle, InstallScope: installScope, Version: version})
+	if _, env := capInvoke("skill_versions", args); env != nil {
+		return env
+	}
+	return nil
+}
+
+// SetSkillInstallAutoUpdate switches automatic update of a catalog installation.
+func SetSkillInstallAutoUpdate(bundle, installScope string, enabled bool) error {
+	args, _ := json.Marshal(skillVersionsArgs{Op: "install_auto_update", Bundle: bundle, InstallScope: installScope, Enabled: enabled})
+	if _, env := capInvoke("skill_versions", args); env != nil {
+		return env
+	}
+	return nil
+}
+
+// DiffSkillVersions returns the file difference of two versions given as
+// bundle@version; one of them belongs to bundle.
+func DiffSkillVersions(bundle, from, to string) (VersionDiffResult, error) {
+	var out VersionDiffResult
+	args, merr := json.Marshal(skillVersionsArgs{Op: "diff", Bundle: bundle, From: from, To: to})
+	if merr != nil {
+		return out, merr
+	}
+	res, env := capInvoke("skill_versions", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

@@ -25,6 +25,7 @@ var capsNeedingBase64 = map[string]bool{
 // session_file and usage are reserved for first-party manifests; platform
 // ingest/runtime enforce their trusted system-bundle allowlist.
 var knownCaps = map[string]string{
+	"telegram_user":         "templates/telegram_user.tmpl",
 	"http":                  "templates/http.tmpl",
 	"kv":                    "templates/kv.tmpl",
 	"log":                   "templates/log.tmpl",
@@ -85,13 +86,21 @@ var knownCaps = map[string]string{
 	"cancel_submission":     "templates/cancel_submission.tmpl",
 	"hide_submission":       "templates/hide_submission.tmpl",
 	"build_status":          "templates/build_status.tmpl",
+	"submission_status":     "templates/submission_status.tmpl",
+
+	// Copies, versions and files of skills from chat (skill-god only; the
+	// platform capability backend enforces the bundle guard). Each section
+	// declares its own types so any subset compiles.
+	"copy_skill":       "templates/copy_skill.tmpl",
+	"skill_versions":   "templates/skill_versions.tmpl",
+	"read_skill_files": "templates/read_skill_files.tmpl",
 }
 
 func isDeferredCap(name string) bool {
-	// org_insights ships a thin guest wrapper written by the first-party skill
-	// itself: the shared capInvoke ABI helper is generated, while the typed
-	// response shape stays with the capability backend on purpose.
-	return name == "org_insights"
+	// org_insights and org_skills ship a thin guest wrapper written by the
+	// first-party skill itself: the shared capInvoke ABI helper is generated,
+	// while the typed response shape stays with the capability backend on purpose.
+	return name == "org_insights" || name == "org_skills"
 }
 
 // Generate produces the guest SDK source for a bundle manifest: frozen ABI

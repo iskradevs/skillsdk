@@ -10,10 +10,13 @@ type UpdateSkillResult struct {
 // UpdateSkill republishes a markdown skill's instruction (description + body) as a
 // new version. Name/bundle stay fixed. Code skills return not_text_skill.
 // baseVersion is the version the caller actually read (ReadSkill); the host
-// rejects the write with stale_version if the skill has changed since.
-func UpdateSkill(bundle, baseVersion, description, body string) (UpdateSkillResult, error) {
+// rejects the write with stale_version if the skill has changed since. readme is
+// the new README.md; "" keeps the README.md of the base version. With empty
+// description and body, only README.md is replaced, for any markdown skill of
+// the caller.
+func UpdateSkill(bundle, baseVersion, description, body, readme string) (UpdateSkillResult, error) {
 	var out UpdateSkillResult
-	args, _ := json.Marshal(map[string]string{"bundle": bundle, "base_version": baseVersion, "description": description, "body": body})
+	args, _ := json.Marshal(map[string]string{"bundle": bundle, "base_version": baseVersion, "description": description, "body": body, "readme": readme})
 	res, env := capInvoke("update_skill", args)
 	if env != nil {
 		return out, env

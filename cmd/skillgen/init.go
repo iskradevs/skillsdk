@@ -68,7 +68,7 @@ license: MIT
 
 source:
   language: go-tinygo
-  toolchain: tinygo-0.41.1
+  toolchain: tinygo-0.44.0
 
 runtime:
   kind: wasm-per-call

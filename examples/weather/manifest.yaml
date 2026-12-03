@@ -1,13 +1,13 @@
 schema_version: 1
 bundle: weather
-version: "1.0.3"
+version: "1.0.4"
 title: "Погода"
 author: "Iskra <ops@iskra>"
 description: "Погода: текущая и прогноз по названию города (open-meteo)"
 license: "Apache-2.0"
 source:
   language: go-tinygo
-  toolchain: tinygo-0.41.1
+  toolchain: tinygo-0.44.0
 runtime:
   kind: wasm-per-call
   quotas:

@@ -16,7 +16,7 @@ type EmailAttachment struct {
 // group named by the tool's conn_from config; credentials never reach the
 // guest). Unused fields stay zero and are omitted on the wire. Op values:
 // list_accounts | check | list_folders | list_messages | search | read_message |
-// fetch_attachment | set_flags | move | delete | send.
+// fetch_attachment | set_flags | move | delete | send | save_draft.
 //
 // ConnectionID selects one of the mail accounts the skill holds. Empty picks
 // the only configured account; with several accounts the host answers with a
@@ -49,7 +49,7 @@ type EmailArgs struct {
 // JSON for the guest to decode into its own op-specific shape. Expected
 // EnvError codes include email_not_configured (settings group not filled in),
 // auth_failed, connection_failed, folder_not_found, message_not_found,
-// attachment_too_large, send_failed.
+// attachment_too_large, send_failed, draft_failed, draft_folder_ambiguous.
 func Email(args EmailArgs) (json.RawMessage, error) {
 	payload, err := json.Marshal(args)
 	if err != nil {

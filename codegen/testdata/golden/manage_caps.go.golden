@@ -101,19 +101,36 @@ func DeleteSkill(bundle string) error {
 
 // list_skills
 
+// SkillConnection is one connection of a skill returned by
+// ListSkillsWithConnections: the group title or slot label, the instance label
+// of a connection collection, the status (filled|connected|missing|login_error)
+// and who it is shared with (profile|org). Secret values never leave the host.
+type SkillConnection struct {
+	Title    string `json:"title"`
+	Identity string `json:"identity,omitempty"`
+	Status   string `json:"status"`
+	Scope    string `json:"scope"`
+}
+
 // SkillSummary is one skill the caller can manage, returned by ListSkills.
 // CanEdit/EditBlocker are the server's authoritative verdict on manage_skills
-// intent=update; Version comes from the catalog (registry).
+// intent=update; Version comes from the catalog (registry). Connections and
+// ConnectionsUnavailable are filled only by ListSkillsWithConnections;
+// ConnectionsUnavailable means the host could not read this skill's
+// configuration, so an empty Connections does not mean "no keys".
 type SkillSummary struct {
-	Bundle       string   `json:"bundle"`
-	Name         string   `json:"name"`
-	Level        string   `json:"level"`
-	Mode         string   `json:"mode"`
-	AllowedModes []string `json:"allowed_modes"`
-	IsAuthor     bool     `json:"is_author"`
-	Version      string   `json:"version"`
-	CanEdit      bool     `json:"can_edit"`
-	EditBlocker  string   `json:"edit_blocker,omitempty"`
+	Bundle                 string            `json:"bundle"`
+	Name                   string            `json:"name"`
+	Title                  string            `json:"title,omitempty"`
+	Level                  string            `json:"level"`
+	Mode                   string            `json:"mode"`
+	AllowedModes           []string          `json:"allowed_modes"`
+	IsAuthor               bool              `json:"is_author"`
+	Version                string            `json:"version"`
+	CanEdit                bool              `json:"can_edit"`
+	EditBlocker            string            `json:"edit_blocker,omitempty"`
+	Connections            []SkillConnection `json:"connections,omitempty"`
+	ConnectionsUnavailable bool              `json:"connections_unavailable,omitempty"`
 }
 
 // RecentSubmission is a caller's submission still on its way to the catalog.
@@ -127,16 +144,34 @@ type RecentSubmission struct {
 }
 
 // ListSkillsResult is the full list_skills payload. SubmissionsStatus is "ok"
-// when RecentSubmissions was checked and "unavailable" otherwise.
+// when RecentSubmissions was checked and "unavailable" otherwise;
+// ConnectionsStatus is set only by ListSkillsWithConnections: "ok",
+// "partial" when some skills carry ConnectionsUnavailable, or "unavailable"
+// when the host cannot read skill configuration at all.
 type ListSkillsResult struct {
 	Skills            []SkillSummary     `json:"skills"`
 	RecentSubmissions []RecentSubmission `json:"recent_submissions"`
 	SubmissionsStatus string             `json:"submissions_status"`
+	ConnectionsStatus string             `json:"connections_status,omitempty"`
 }
 
 // ListSkills returns the skills visible to the caller and in-flight publications.
 func ListSkills() (ListSkillsResult, error) {
 	res, env := capInvoke("list_skills", []byte(`{}`))
+	if env != nil {
+		return ListSkillsResult{}, env
+	}
+	var out ListSkillsResult
+	if err := json.Unmarshal(res, &out); err != nil {
+		return ListSkillsResult{}, err
+	}
+	return out, nil
+}
+
+// ListSkillsWithConnections is ListSkills plus each skill's Connections and
+// ConnectionsStatus: statuses and sharing level only, never secret values.
+func ListSkillsWithConnections() (ListSkillsResult, error) {
+	res, env := capInvoke("list_skills", []byte(`{"with_connections":true}`))
 	if env != nil {
 		return ListSkillsResult{}, env
 	}
@@ -165,11 +200,13 @@ type MoveSkillResult struct {
 // host decides the outcome from the caller's role: an owner/admin transfers it
 // at once, a regular member files a request for an admin to approve — so read
 // the outcome from State instead of assuming one. Ownership is enforced by the
-// host from the signed session, not from this argument. The move is one-way,
-// and the skill's accumulated settings and secrets do not travel with it.
-func MoveSkillToOrg(bundle string) (MoveSkillResult, error) {
+// host from the signed session, not from this argument. comment is an optional
+// note for whoever reviews the request (up to 1000 characters); an owner/admin
+// transfer ignores it. The move is one-way, and the skill's accumulated
+// settings and secrets do not travel with it.
+func MoveSkillToOrg(bundle, comment string) (MoveSkillResult, error) {
 	var out MoveSkillResult
-	args, _ := json.Marshal(map[string]string{"bundle": bundle})
+	args, _ := json.Marshal(map[string]string{"bundle": bundle, "comment": comment})
 	res, env := capInvoke("move_skill_to_org", args)
 	if env != nil {
 		return out, env
@@ -187,12 +224,15 @@ type readSkillArgs struct {
 }
 
 // ReadSkillResult is the current published state of a markdown skill: the
-// catalog version plus the exact description and body of that version.
+// catalog version plus the exact description, body and README.md ("" when the
+// skill has none) of that version. Body is "" when the skill keeps its
+// instructions in several files: those are edited on the skill page.
 type ReadSkillResult struct {
 	Bundle      string `json:"bundle"`
 	Version     string `json:"version"`
 	Description string `json:"description"`
 	Body        string `json:"body"`
+	Readme      string `json:"readme"`
 }
 
 // ReadSkill returns the current published description, body and version of a
@@ -241,10 +281,13 @@ type UpdateSkillResult struct {
 // UpdateSkill republishes a markdown skill's instruction (description + body) as a
 // new version. Name/bundle stay fixed. Code skills return not_text_skill.
 // baseVersion is the version the caller actually read (ReadSkill); the host
-// rejects the write with stale_version if the skill has changed since.
-func UpdateSkill(bundle, baseVersion, description, body string) (UpdateSkillResult, error) {
+// rejects the write with stale_version if the skill has changed since. readme is
+// the new README.md; "" keeps the README.md of the base version. With empty
+// description and body, only README.md is replaced, for any markdown skill of
+// the caller.
+func UpdateSkill(bundle, baseVersion, description, body, readme string) (UpdateSkillResult, error) {
 	var out UpdateSkillResult
-	args, _ := json.Marshal(map[string]string{"bundle": bundle, "base_version": baseVersion, "description": description, "body": body})
+	args, _ := json.Marshal(map[string]string{"bundle": bundle, "base_version": baseVersion, "description": description, "body": body, "readme": readme})
 	res, env := capInvoke("update_skill", args)
 	if env != nil {
 		return out, env

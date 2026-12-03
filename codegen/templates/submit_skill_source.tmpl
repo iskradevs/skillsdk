@@ -1,21 +1,31 @@
 // submit_skill_source
 
-// SubmitSkillResult is the host reply after packaging, moderating and building a
-// code skill. Status is one of: active, rejected, build_failed, needs_human, building.
+// SubmitSkillResult is the host reply right after a code skill submission is
+// accepted: the submission and its lifecycle status at reply time, without
+// waiting for the build. Explanation tells the agent what the status means and
+// what to do next. The guest adds SecretsHint before returning it.
 type SubmitSkillResult struct {
-	Bundle  string `json:"bundle"`
-	Version string `json:"version"`
-	Status  string `json:"status"`
-	Detail  string `json:"detail"`
+	SubmissionID   string `json:"submission_id,omitempty"`
+	Bundle         string `json:"bundle"`
+	Version        string `json:"version"`
+	Status         string `json:"status"`
+	Reason         string `json:"reason,omitempty"`
+	Explanation    string `json:"explanation"`
+	Detail         string `json:"detail,omitempty"`
+	Note           string `json:"note,omitempty"`
+	VisibleVersion string `json:"visible_version,omitempty"`
+	// RequiredSecrets lists the required secret slots of an active version.
+	RequiredSecrets []string `json:"required_secrets,omitempty"`
+	SecretsHint     string   `json:"secrets_hint,omitempty"`
 }
 
 // SubmitSkillSource submits an authored code skill (manifest + Go source files) to
-// the moderation+build pipeline and waits for the outcome. requestedTarget is
+// the moderation+build pipeline and returns its current status. requestedTarget is
 // "personal" or "org" (org honoured only for org owner/admin; personal otherwise).
 // Pass updateOf to republish an owned skill as a new version ("" to create).
-func SubmitSkillSource(manifestYAML string, sourceFiles map[string]string, requestedTarget, updateOf string) (SubmitSkillResult, error) {
+func SubmitSkillSource(manifestYAML string, sourceFiles map[string]string, requestedTarget, updateOf, sourceSnapshot string, deleteFiles []string) (SubmitSkillResult, error) {
 	var out SubmitSkillResult
-	args, _ := json.Marshal(map[string]any{"manifest_yaml": manifestYAML, "source_files": sourceFiles, "requested_target": requestedTarget, "update_of": updateOf})
+	args, _ := json.Marshal(map[string]any{"manifest_yaml": manifestYAML, "source_files": sourceFiles, "requested_target": requestedTarget, "update_of": updateOf,"source_snapshot":sourceSnapshot,"delete_files":deleteFiles})
 	res, env := capInvoke("submit_skill_source", args)
 	if env != nil {
 		return out, env

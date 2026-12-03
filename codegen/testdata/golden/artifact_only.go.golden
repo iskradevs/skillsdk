@@ -178,6 +178,9 @@ type ArtifactFetchResult struct {
 	// provider's own text exists (upstream_status, media_not_found).
 	ProviderStatus int    `json:"provider_status,omitempty"`
 	ProviderBody   string `json:"provider_body,omitempty"`
+	// ProviderResponseComplete confirms a fully read, valid provider response;
+	// it does not imply that media exists or that the request was not charged.
+	ProviderResponseComplete bool `json:"provider_response_complete,omitempty"`
 }
 
 // Fault values of ArtifactFetchResult.

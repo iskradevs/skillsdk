@@ -5,6 +5,9 @@
 // with capbackend (list uses list_items, not items).
 //
 // Component types: text, table, keyvalue, list, badge, divider, link, document_viewer.
+// In forms rendered to a person, primary links appear in the footer. A click
+// (including Enter) or middle-button auxclick on any primary link enables submit.
+// Automatically answered confirmation forms follow the host policy instead.
 type RequestInputComponent struct {
 	Type      string                     `json:"type"`
 	Value     string                     `json:"value,omitempty"`
@@ -92,8 +95,16 @@ type RequestInputPreview struct {
 	HTML  string `json:"html"`
 }
 
+// RequestInputSearchItem is one entry of a shared search catalog. Value is the
+// submitted answer; Label is shown in the list and searched by words.
+type RequestInputSearchItem struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
 // RequestInputField is one input control. Options is required for
-// select/multiselect/radio_group.
+// select/multiselect/radio_group unless Searchable is set; a searchable
+// select references SearchCatalog instead.
 // Input field types: text, textarea, select, multiselect, confirm, number, integer, checkbox, date, datetime, radio_group, number_range.
 type RequestInputField struct {
 	Name         string                 `json:"name"`
@@ -107,6 +118,8 @@ type RequestInputField struct {
 	ShowWhen     *RequestInputPredicate `json:"show_when,omitempty"`     // conditional visibility
 	RequiredWhen *RequestInputPredicate `json:"required_when,omitempty"` // conditional required
 	Default      json.RawMessage        `json:"default,omitempty"`       // prefill value; the frontend seeds the field with it
+	Searchable    bool                  `json:"searchable,omitempty"`     // select with search over SearchCatalog
+	SearchCatalog string                `json:"search_catalog,omitempty"` // id in RequestInputSpec.SearchCatalogs
 }
 
 // Form kinds: confirmation, question.
@@ -121,16 +134,28 @@ const (
 	RequestInputKindQuestion     = "question"
 )
 
+// RequestInputCallout is a notice above the form components.
+// Level is info, warning, or error; the host validates the existing callouts wire.
+type RequestInputCallout struct {
+	Level string `json:"level"`
+	Text string `json:"text"`
+}
+
 // RequestInputSpec is the form contract: optional display/preview blocks plus
 // the input fields the user must fill. Kind declares what the form is; set it
 // on every form.
 type RequestInputSpec struct {
 	Kind       string                  `json:"kind,omitempty"`
+	Title      string                  `json:"title,omitempty"`
 	Components []RequestInputComponent `json:"components,omitempty"`
+	Callouts []RequestInputCallout `json:"callouts,omitempty"`
 	Steps      []RequestInputStep      `json:"steps,omitempty"`
 	Inputs     []RequestInputField     `json:"inputs"`
 	Preview    *RequestInputPreview    `json:"preview,omitempty"`
 	SubmitLabel string                 `json:"submit_label,omitempty"`
+	// SearchCatalogs holds shared catalogs for searchable selects by id; a
+	// catalog is sent once and several fields may reference it.
+	SearchCatalogs map[string][]RequestInputSearchItem `json:"search_catalogs,omitempty"`
 }
 
 type requestInputAnswer struct {

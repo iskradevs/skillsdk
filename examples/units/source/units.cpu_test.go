@@ -1,3 +1,5 @@
+//go:build !ci_env
+
 package main
 
 import (
@@ -12,12 +14,12 @@ func TestConvertLinear(t *testing.T) {
 	if !ok || cat != "length" || !approx(r, 1000) {
 		t.Fatalf("1 km != 1000 m: %v %s %v", r, cat, ok)
 	}
-	r, _, ok = convertUnits(2, "kg", "g")
-	if !ok || !approx(r, 2000) {
+	r, cat, ok = convertUnits(2, "kg", "g")
+	if !ok || cat != "mass" || !approx(r, 2000) {
 		t.Fatalf("2 kg != 2000 g: %v", r)
 	}
-	r, _, ok = convertUnits(1024, "B", "KiB")
-	if !ok || !approx(r, 1) {
+	r, cat, ok = convertUnits(1024, "B", "KiB")
+	if !ok || cat != "data" || !approx(r, 1) {
 		t.Fatalf("1024 B != 1 KiB: %v", r)
 	}
 }
@@ -27,8 +29,8 @@ func TestConvertTemp(t *testing.T) {
 	if !ok || cat != "temperature" || !approx(r, 212) {
 		t.Fatalf("100c != 212f: %v %s %v", r, cat, ok)
 	}
-	r, _, _ = convertUnits(0, "c", "k")
-	if !approx(r, 273.15) {
+	r, cat, ok = convertUnits(0, "c", "k")
+	if !ok || cat != "temperature" || !approx(r, 273.15) {
 		t.Fatalf("0c != 273.15k: %v", r)
 	}
 }

@@ -1,0 +1,34 @@
+// submission_status
+
+// SkillStatusView is the lifecycle status of the caller's latest submission of
+// a code skill (same fields as SubmitSkillResult). Explanation tells the agent
+// what the status means and what to do next.
+type SkillStatusView struct {
+	SubmissionID   string `json:"submission_id,omitempty"`
+	Bundle         string `json:"bundle"`
+	Version        string `json:"version"`
+	Status         string `json:"status"`
+	Reason         string `json:"reason,omitempty"`
+	Explanation    string `json:"explanation"`
+	Detail         string `json:"detail,omitempty"`
+	Note           string `json:"note,omitempty"`
+	VisibleVersion string `json:"visible_version,omitempty"`
+	// RequiredSecrets lists the required secret slots of an active version.
+	RequiredSecrets []string `json:"required_secrets,omitempty"`
+	SecretsHint     string   `json:"secrets_hint,omitempty"`
+}
+
+// SubmissionStatus returns the lifecycle status of the caller's latest
+// submission of bundle; pass version to ask about one version ("" for latest).
+func SubmissionStatus(bundle, version string) (SkillStatusView, error) {
+	var out SkillStatusView
+	args, _ := json.Marshal(map[string]string{"bundle": bundle, "version": version})
+	res, env := capInvoke("submission_status", args)
+	if env != nil {
+		return out, env
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

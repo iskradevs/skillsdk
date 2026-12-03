@@ -27,7 +27,7 @@ my-skill/
 ### 1. Манифест
 Заполни `manifest.yaml` по `reference/manifest.md`: `schema_version: 1`, `bundle`
 (короткое имя), `version` (semver), `description`, `source` (`go-tinygo`,
-`toolchain: tinygo-0.41.1`), `runtime` (`wasm-per-call` + quotas), `tools[]` с
+`toolchain: tinygo-0.44.0`), `runtime` (`wasm-per-call` + quotas), `tools[]` с
 `input_schema` (JSON Schema) и `capabilities_required`.
 
 - Для каждого внешнего хоста добавь `capabilities_required: [{name: http, config:
@@ -35,6 +35,10 @@ my-skill/
 - Для секретов объяви `secrets:` (slot/description/scope/required; scope
   опционален — платформа выведет; словарь account|profile|org|system) и
   используй capability `secret`.
+- Подпиши слот для формы настроек полем `title`. Если внешний сервис может не
+  принять ключ или вход, перечисли коды таких ошибок навыка в
+  `login_error_codes` — платформа покажет на карточке «Ошибка входа»
+  (см. `reference/manifest.md`).
 - **Не пиши блок `acl:`** — видимость навыка (личный/орг) проставит платформа
   при загрузке. Явный конфликтующий `exposure_scope` будет отклонён (400).
 
@@ -91,6 +95,17 @@ remote feedback cycle. Повторный `pack` сначала инвалиди
 Отдай пользователю `manifest.yaml` + `source.zip`. Он грузит их на платформе
 (вкладка «Загрузить готовое»). После модерации скилл появится выключенным —
 пользователь включит тумблером.
+
+Серверная сборка использует TinyGo 0.44.0 с Go 1.27.4 и
+`GOEXPERIMENT=nojsonv2`. Директива `go 1.26` в guest `go.mod` задаёт язык
+исходника; фактический компилятор выбирает сервер. Для обновления навыка
+передавай исходники через SkillFactory: подача из чата выставит текущий
+`source.toolchain`, загрузку архива с другим значением платформа отклонит
+до заявки. При прямой подаче исходников в MCPHub
+укажи `source.toolchain: tinygo-0.44.0` — native-сборка проверяет точное
+совпадение компилятора, для Docker оператор выбирает соответствующий образ.
+Уже опубликованный WASM продолжает выполняться; новая версия
+компилятора применяется к следующим сборкам исходников.
 
 ## Чек-лист и частые ошибки
 - WASI выключен (`-target=wasm-unknown`): никаких syscall/файлов/сети напрямую — только обёртки.
