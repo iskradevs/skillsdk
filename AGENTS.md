@@ -27,7 +27,7 @@ my-skill/
 ### 1. Манифест
 Заполни `manifest.yaml` по `reference/manifest.md`: `schema_version: 1`, `bundle`
 (короткое имя), `version` (semver), `description`, `source` (`go-tinygo`,
-`toolchain: tinygo-0.44.0`), `runtime` (`wasm-per-call` + quotas), `tools[]` с
+`toolchain: tinygo-0.45.0`), `runtime` (`wasm-per-call` + quotas), `tools[]` с
 `input_schema` (JSON Schema) и `capabilities_required`.
 
 - Для каждого внешнего хоста добавь `capabilities_required: [{name: http, config:
@@ -96,13 +96,13 @@ remote feedback cycle. Повторный `pack` сначала инвалиди
 (вкладка «Загрузить готовое»). После модерации скилл появится выключенным —
 пользователь включит тумблером.
 
-Серверная сборка использует TinyGo 0.44.0 с Go 1.27.4 и
+Серверная сборка использует TinyGo 0.45.0 с Go 1.27.5 и
 `GOEXPERIMENT=nojsonv2`. Директива `go 1.26` в guest `go.mod` задаёт язык
 исходника; фактический компилятор выбирает сервер. Для обновления навыка
 передавай исходники через SkillFactory: подача из чата выставит текущий
 `source.toolchain`, загрузку архива с другим значением платформа отклонит
 до заявки. При прямой подаче исходников в MCPHub
-укажи `source.toolchain: tinygo-0.44.0` — native-сборка проверяет точное
+укажи `source.toolchain: tinygo-0.45.0` — native-сборка проверяет точное
 совпадение компилятора, для Docker оператор выбирает соответствующий образ.
 Уже опубликованный WASM продолжает выполняться; новая версия
 компилятора применяется к следующим сборкам исходников.

@@ -1,13 +1,13 @@
 schema_version: 1
 bundle: dateutils
-version: "1.0.4"
+version: "1.0.5"
 title: "Работа с датами"
 author: "Iskra <ops@iskra>"
 description: "Даты: разница, сдвиг, рабочие дни (производственный календарь РФ)"
 license: "Apache-2.0"
 source:
   language: go-tinygo
-  toolchain: tinygo-0.44.0
+  toolchain: tinygo-0.45.0
 runtime:
   kind: wasm-per-call
   quotas:

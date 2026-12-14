@@ -161,14 +161,14 @@ README.md — необязательный файл в корне `source.zip`: 
 ```yaml
 source:
   language:   go-tinygo          # или oci-image
-  toolchain:  tinygo-0.44.0      # обязательно для go-tinygo
+  toolchain:  tinygo-0.45.0      # обязательно для go-tinygo
   # oci_image, oci_digest — только для oci-image
 ```
 
 | Поле        | Обязательность | Описание |
 |-------------|---------------|----------|
 | `language`  | да | `go-tinygo` или `oci-image` |
-| `toolchain` | для `go-tinygo` | Безопасный идентификатор toolchain и часть ключа кеша сборки; текущие шаблоны используют `tinygo-0.44.0`. Локальный SDK не выбирает и не проверяет binary по этому полю; фактическую компиляцию выполняет сервер. Native-сборка проверяет версию binary; для Docker оператор выбирает соответствующий образ |
+| `toolchain` | для `go-tinygo` | Безопасный идентификатор toolchain и часть ключа кеша сборки; текущие шаблоны используют `tinygo-0.45.0`. Локальный SDK не выбирает и не проверяет binary по этому полю; фактическую компиляцию выполняет сервер. Native-сборка проверяет версию binary; для Docker оператор выбирает соответствующий образ |
 | `oci_image` | для `oci-image` | Ссылка на OCI-образ |
 | `oci_digest`| для `oci-image` | Digest образа: `^(sha256:)?[0-9a-f]{64}$` |
 
@@ -669,7 +669,7 @@ license:      MIT
 
 source:
   language:  go-tinygo
-  toolchain: tinygo-0.44.0
+  toolchain: tinygo-0.45.0
 
 runtime:
   kind: wasm-per-call
@@ -706,7 +706,7 @@ license:      MIT
 
 source:
   language:  go-tinygo
-  toolchain: tinygo-0.44.0
+  toolchain: tinygo-0.45.0
 
 runtime:
   kind: wasm-per-call

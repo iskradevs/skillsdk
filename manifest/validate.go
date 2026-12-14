@@ -267,14 +267,10 @@ var settingsParamTypes = map[string]struct{}{"string": {}, "number": {}, "boolea
 // capability; exchange is the neutral Microsoft Exchange (EWS) capability;
 // webdav is the neutral WebDAV file-storage capability
 // (ADR-109 precedent: a separate capability name sharing internals, same as
-// caldav/carddav/webdav). All four are conn_from capabilities: their
-// connection settings group is referenced via config.conn_from and
-// cross-checked in validateDAVConnRefs. webdav accepts one more config key,
-// allowlist_from, naming a system-only settings group that lists the internal
-// hosts an administrator opened for it (validateWebdavAllowlistRefs). A bundle
-// declaring email, caldav, exchange or webdav in any tool must not declare
-// settings or secret in any tool (validateDAVSettingsBan) — that is what keeps
-// the decrypted connection password host-side and out of guest reach.
+// caldav/carddav/webdav). external_sql is the read-only database capability.
+// Connection-capability credentials are resolved from config.conn_from on the
+// host, and webdav and external_sql use allowlist_from for administrator-owned
+// destinations. These bundles cannot declare guest settings or secret access.
 // session_file/usage are internal transport names: validation/codegen support
 // first-party manifests, while platform ingest and capbackend restrict
 // execution to an exact trusted system-bundle allowlist.
@@ -325,7 +321,8 @@ var baseCapabilities = map[string]struct{}{
 	"market_update_pin": {}, "market_set_groups": {}, "market_publish": {}, "market_cancel_publish": {},
 	"market_delist": {}, "market_author_status": {}, "list_submissions": {}, "cancel_submission": {}, "hide_submission": {},
 	"build_status": {}, "submission_status": {}, "email": {}, "caldav": {}, "carddav": {}, "exchange": {}, "webdav": {}, "webhook_inbox": {},
-	"copy_skill": {}, "skill_versions": {}, "read_skill_files": {},
+	externalSQLCapability: {},
+	"copy_skill":          {}, "skill_versions": {}, "read_skill_files": {},
 	"html_sanitize": {},
 	"org_insights":  {},
 	"org_skills":    {},
@@ -344,43 +341,32 @@ var baseCapabilities = map[string]struct{}{
 // silently accept the config the other probes refuse.
 var probeCapabilities = map[string]bool{"mcp_probe": true, "http_probe": true}
 
-// davConnRequiredParams are the conn_from capabilities (validateConnFromCapability,
-// validateDAVConnRefs): each key names a capability whose config.conn_from
-// must reference a declared settings group, and the value lists that group's
-// required string params (every capability here additionally requires a
-// group secret named "password", checked separately in validateDAVConnRefs).
-// Membership in this map — not a parallel set — is what governs which
-// capabilities get the conn_from local/cross-ref checks, so a capability and
-// its required-param shape can never drift apart. Every name here must be
-// registered, and every registered DAV capability in davBundleCapabilities
-// must have a connection shape here. See TestValidate_DAVConnectionContracts
-// and TestDAVBundleForbidsSettingsAndSecret for the public connection and
-// credential-isolation contracts.
-var davConnRequiredParams = map[string][]string{
+// connectionRequiredStrings lists conn_from capabilities and their required
+// string settings. Each referenced group also declares a password secret.
+//
+// Membership governs both local validation and settings-group cross-checks.
+// Every key must be registered in baseCapabilities. Capabilities in
+// hostCredentialCapabilities must also declare their connection shape here.
+var connectionRequiredStrings = map[string][]string{
 	"email":    {"imap_host", "smtp_host", "login"},
 	"caldav":   {"login"},
 	"carddav":  {"login"},
 	"exchange": {"server", "login"}, // Microsoft Exchange (EWS) connection.
 	// webdav: server is mandatory (a WebDAV collection has no discovery
 	// protocol of its own, unlike caldav), and it is the base of every path.
-	"webdav": {"login", "server"},
+	"webdav":              {"login", "server"},
+	externalSQLCapability: {"alias", "server", "database", "login"},
 }
 
-// webdavAllowlistKey is the second, webdav-only config key
-// (validateConnFromCapability, validateWebdavAllowlistRefs): it names the
-// system-only settings group whose allowed_hosts param lists the internal
-// WebDAV servers an administrator opened for the skill. Omitting it keeps the
-// provider on its strict policy — no allowlist, no relaxation.
-//
-// webdavAllowlistParam is the single string param that group must declare.
 const (
-	webdavAllowlistKey   = "allowlist_from"
-	webdavAllowlistParam = "allowed_hosts"
+	externalSQLCapability    = "external_sql"
+	connectionAllowlistKey   = "allowlist_from"
+	connectionAllowlistParam = "allowed_hosts"
 )
 
 // davConnOptionalParam is one optionally-declared connection param whose type
 // is checked ONLY when the settings group declares it (unlike
-// davConnRequiredParams, absence is not an error).
+// connectionRequiredStrings, absence is not an error).
 type davConnOptionalParam struct {
 	name  string
 	types []string // allowed SettingsParam.Type values
@@ -400,9 +386,8 @@ var davConnOptionalParams = map[string][]davConnOptionalParam{
 	},
 }
 
-// davBundleCapabilities is the superset of DAV/email capabilities that trigger
-// validateDAVSettingsBan when present anywhere in a bundle.
-var davBundleCapabilities = []string{"email", "caldav", "exchange", "carddav", "webdav"}
+// hostCredentialCapabilities trigger the guest credential ban for the bundle.
+var hostCredentialCapabilities = []string{"email", "caldav", "exchange", "carddav", "webdav", externalSQLCapability}
 
 // CapabilityNames returns the frozen v1 baseCapabilities allowlist in sorted
 // order. baseCapabilities itself stays unexported — the set an author-facing
@@ -640,13 +625,13 @@ func Validate(m *Manifest) error {
 	// The settings/secret ban runs BEFORE the connection-shape cross-check so
 	// a bundle that violates both rules at once (banned capability AND an
 	// incomplete conn group) reports the security-relevant ban first.
-	if err := validateDAVSettingsBan(m); err != nil {
+	if err := validateHostCredentialBan(m); err != nil {
 		return err
 	}
-	if err := validateDAVConnRefs(m); err != nil {
+	if err := validateConnectionRefs(m); err != nil {
 		return err
 	}
-	if err := validateWebdavAllowlistRefs(m); err != nil {
+	if err := validateConnectionAllowlistRefs(m); err != nil {
 		return err
 	}
 	if err := validateLaunch(m); err != nil {
@@ -922,6 +907,9 @@ func validateSettings(m *Manifest) error {
 			}
 			names[p.Name] = struct{}{}
 		}
+		if err := validateAutofillPresets(g); err != nil {
+			return err
+		}
 		for _, sec := range g.Secrets {
 			if !settingsNameRe.MatchString(sec.Name) {
 				return fmt.Errorf("manifest: settings group %q secret %q invalid (grammar [a-z0-9_]{1,64})", g.Group, sec.Name)
@@ -1138,13 +1126,13 @@ func validateHostsFromParamsRefs(m *Manifest) error {
 	return nil
 }
 
-// validateDAVConnRefs cross-checks every conn_from reference of a
-// davConnRequiredParams capability against the declared settings groups: the
+// validateConnectionRefs cross-checks every conn_from reference of a
+// connectionRequiredStrings capability against the declared settings groups: the
 // group must exist and declare the capability-specific connection shape the
 // provider resolves host-side. email declares string params imap_host,
 // smtp_host, login; caldav declares string param login; webdav declares
 // string params login and server — see
-// davConnRequiredParams for the source of truth. Every capability here also
+// connectionRequiredStrings for the source of truth. Every capability here also
 // needs a declared group secret password. This checks presence and type of
 // the listed params, not the group's own Required flag (a param may still be
 // optional from the end user's point of view; the platform-side conn
@@ -1152,7 +1140,7 @@ func validateHostsFromParamsRefs(m *Manifest) error {
 // optional params in davConnOptionalParams (server, timezone, work_hours),
 // type-checked only when the group declares them — an absent server means
 // "auto-discover", resolved host-side at connection time.
-func validateDAVConnRefs(m *Manifest) error {
+func validateConnectionRefs(m *Manifest) error {
 	byGroup := make(map[string]map[string]SettingsParam, len(m.Settings))
 	secretsByGroup := make(map[string]map[string]struct{}, len(m.Settings))
 	for _, g := range m.Settings {
@@ -1169,7 +1157,7 @@ func validateDAVConnRefs(m *Manifest) error {
 	}
 	for _, t := range m.Tools {
 		for _, c := range t.CapabilitiesRequired {
-			requiredParams, ok := davConnRequiredParams[c.Name]
+			requiredParams, ok := connectionRequiredStrings[c.Name]
 			if !ok {
 				continue
 			}
@@ -1204,79 +1192,89 @@ func validateDAVConnRefs(m *Manifest) error {
 	return nil
 }
 
-// validateWebdavAllowlistRefs cross-checks every allowlist_from reference of a
-// webdav capability against the declared settings groups. The referenced group
-// carries the administrator's list of internal hosts the provider may reach, so
-// its shape is fixed: scopes EXACTLY [system] (an end user or org admin must
-// never be able to widen the network reach of a skill from their own settings
-// page) and a declared string param allowed_hosts. The group is also required
-// to differ from conn_from: connection credentials live under profile/org
-// scope, and merging the two references would either drag the password into a
-// system-managed group or the host allowlist into user-editable scope.
-func validateWebdavAllowlistRefs(m *Manifest) error {
+// validateConnectionAllowlistRefs requires administrator-owned destinations
+// in a settings group separate from the caller's connection credentials.
+func validateConnectionAllowlistRefs(m *Manifest) error {
 	groups := make(map[string]SettingsGroup, len(m.Settings))
 	for _, g := range m.Settings {
 		groups[g.Group] = g
 	}
 	for _, t := range m.Tools {
 		for _, c := range t.CapabilitiesRequired {
-			if c.Name != "webdav" {
+			if !connectionUsesAllowlist(c.Name) {
 				continue
 			}
-			allowlist, ok := c.Config[webdavAllowlistKey].(string)
+			allowlist, ok := c.Config[connectionAllowlistKey].(string)
 			if !ok || allowlist == "" {
-				continue // absent key: validateConnFromCapability already rejects a malformed one
+				continue // WebDAV may omit a destination policy.
 			}
-			if conn, _ := c.Config["conn_from"].(string); conn == allowlist {
-				return fmt.Errorf("manifest: tool %q webdav %s group %q must differ from conn_from", t.ID, webdavAllowlistKey, allowlist)
+			conn, _ := c.Config["conn_from"].(string)
+			if conn == allowlist {
+				return fmt.Errorf("manifest: tool %q %s %s group %q must differ from conn_from", t.ID, c.Name, connectionAllowlistKey, allowlist)
 			}
 			g, declared := groups[allowlist]
 			if !declared {
-				return fmt.Errorf("manifest: tool %q webdav %s group %q is not a declared settings group", t.ID, webdavAllowlistKey, allowlist)
+				return fmt.Errorf("manifest: tool %q %s %s group %q is not a declared settings group", t.ID, c.Name, connectionAllowlistKey, allowlist)
 			}
 			if len(g.Scopes) != 1 || g.Scopes[0] != "system" {
-				return fmt.Errorf("manifest: tool %q webdav %s group %q must declare scopes [system] only", t.ID, webdavAllowlistKey, allowlist)
+				return fmt.Errorf("manifest: tool %q %s %s group %q must declare scopes [system] only", t.ID, c.Name, connectionAllowlistKey, allowlist)
 			}
 			var found bool
 			for _, p := range g.Params {
-				if p.Name != webdavAllowlistParam {
+				if p.Name != connectionAllowlistParam {
 					continue
 				}
 				found = true
 				if p.Type != "string" {
-					return fmt.Errorf("manifest: tool %q webdav %s param %q must be type string", t.ID, webdavAllowlistKey, webdavAllowlistParam)
+					return fmt.Errorf("manifest: tool %q %s %s param %q must be type string", t.ID, c.Name, connectionAllowlistKey, connectionAllowlistParam)
 				}
 			}
 			if !found {
-				return fmt.Errorf("manifest: tool %q webdav %s group %q is missing required param %q", t.ID, webdavAllowlistKey, allowlist, webdavAllowlistParam)
+				return fmt.Errorf("manifest: tool %q %s %s group %q is missing required param %q", t.ID, c.Name, connectionAllowlistKey, allowlist, connectionAllowlistParam)
+			}
+			if c.Name == externalSQLCapability {
+				if err := validateExternalSQLConnection(t.ID, groups[conn]); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	return nil
 }
 
-// validateDAVSettingsBan enforces that a bundle declaring an email/caldav/
-// carddav/webdav capability in ANY tool must not declare settings or secret
-// in ANY tool. Rationale: settings/secret let a guest read decrypted values
-// from secret storage — including the DAV connection password, which lives
-// as a settings-group secret resolved host-side. Allowing both capabilities
-// in the same bundle would let the guest read the very credential the
-// conn_from indirection exists to keep out of its reach. The error names the
-// offending tool so an author with many tools does not have to grep for it.
-func validateDAVSettingsBan(m *Manifest) error {
+func connectionUsesAllowlist(name string) bool {
+	return name == "webdav" || name == externalSQLCapability
+}
+
+func validateExternalSQLConnection(toolID string, group SettingsGroup) error {
+	if len(group.Scopes) != 1 || group.Scopes[0] != "profile" {
+		return fmt.Errorf("manifest: tool %q external_sql connection group must declare scopes [profile] only", toolID)
+	}
+	if group.Repeatable == nil || group.Repeatable.LabelFrom != "alias" {
+		return fmt.Errorf("manifest: tool %q external_sql connection group must be repeatable with label_from alias", toolID)
+	}
+	if !slices.ContainsFunc(group.Params, func(p SettingsParam) bool { return p.Name == "engine" && p.Type == "enum" }) {
+		return fmt.Errorf("manifest: tool %q external_sql connection group requires an enum engine param", toolID)
+	}
+	return nil
+}
+
+// validateHostCredentialBan applies across every tool of a bundle that uses
+// host-resolved connection credentials.
+func validateHostCredentialBan(m *Manifest) error {
 	present := map[string]struct{}{}
 	for _, t := range m.Tools {
 		for _, c := range t.CapabilitiesRequired {
 			present[c.Name] = struct{}{}
 		}
 	}
-	var davFound []string
-	for _, name := range davBundleCapabilities {
+	var hostResolved []string
+	for _, name := range hostCredentialCapabilities {
 		if _, ok := present[name]; ok {
-			davFound = append(davFound, name)
+			hostResolved = append(hostResolved, name)
 		}
 	}
-	if len(davFound) == 0 {
+	if len(hostResolved) == 0 {
 		return nil
 	}
 	for _, banned := range []string{"settings", "secret"} {
@@ -1286,7 +1284,7 @@ func validateDAVSettingsBan(m *Manifest) error {
 					continue
 				}
 				return fmt.Errorf("manifest: bundle declaring %q must not declare %q (tool %q) — credentials stay host-side",
-					strings.Join(davFound, "/"), banned, t.ID)
+					strings.Join(hostResolved, "/"), banned, t.ID)
 			}
 		}
 	}
@@ -1309,6 +1307,32 @@ func validateGroupScopes(g SettingsGroup) error {
 			return fmt.Errorf("manifest: settings group %q duplicate scope %q", g.Group, sc)
 		}
 		seen[sc] = struct{}{}
+	}
+	return nil
+}
+
+func validateAutofillPresets(g SettingsGroup) error {
+	if len(g.AutofillPresets) == 0 {
+		return nil
+	}
+	if !g.Autofill || len(g.AutofillPresets) > 32 {
+		return fmt.Errorf("manifest: settings group %q: autofill_presets require autofill and allow at most 32 presets", g.Group)
+	}
+	params := make(map[string]SettingsParam, len(g.Params))
+	for _, p := range g.Params {
+		params[p.Name] = p
+	}
+	for name, values := range g.AutofillPresets {
+		if strings.TrimSpace(name) == "" || len(name) > 128 || len(values) == 0 {
+			return fmt.Errorf("manifest: settings group %q: invalid autofill preset", g.Group)
+		}
+		for key, value := range values {
+			p, ok := params[key]
+			p.Default = value
+			if !ok || !settingsDefaultMatches(p) {
+				return fmt.Errorf("manifest: settings group %q: invalid autofill preset field %q", g.Group, key)
+			}
+		}
 	}
 	return nil
 }
@@ -1572,7 +1596,7 @@ func validateTool(t Tool) error {
 				return err
 			}
 		}
-		if _, ok := davConnRequiredParams[c.Name]; ok {
+		if _, ok := connectionRequiredStrings[c.Name]; ok {
 			if err := validateConnFromCapability(t.ID, c); err != nil {
 				return err
 			}
@@ -1941,16 +1965,8 @@ func validateHTTPCapability(toolID string, c Capability) error {
 	return nil
 }
 
-// validateConnFromCapability checks the per-tool config of a davConnRequiredParams
-// capability (email, caldav, exchange, webdav): the conn_from key is mandatory
-// and must be a non-empty string naming a settings group (existence and
-// capability-specific shape of the group are cross-checked in
-// validateDAVConnRefs, which sees the whole manifest). webdav additionally
-// accepts allowlist_from — a second, optional group reference naming the
-// system-only allowlist of internal hosts, cross-checked in
-// validateWebdavAllowlistRefs. Any other key stays unknown for every
-// capability, and allowlist_from stays unknown outside webdav: the allowlist
-// only relaxes the webdav provider's private-address policy.
+// validateConnFromCapability requires named settings-group references.
+// WebDAV can omit an allowlist, while external_sql always declares one.
 func validateConnFromCapability(toolID string, c Capability) error {
 	raw, ok := c.Config["conn_from"]
 	if !ok {
@@ -1964,14 +1980,17 @@ func validateConnFromCapability(toolID string, c Capability) error {
 		if k == "conn_from" {
 			continue
 		}
-		if k == webdavAllowlistKey && c.Name == "webdav" {
+		if k == connectionAllowlistKey && connectionUsesAllowlist(c.Name) {
 			allowlist, ok := c.Config[k].(string)
 			if !ok || allowlist == "" {
-				return fmt.Errorf("manifest: tool %q webdav %s must be a non-empty string", toolID, webdavAllowlistKey)
+				return fmt.Errorf("manifest: tool %q %s %s must be a non-empty string", toolID, c.Name, connectionAllowlistKey)
 			}
 			continue
 		}
 		return fmt.Errorf("manifest: tool %q %s capability has unknown config key %q", toolID, c.Name, k)
+	}
+	if _, configured := c.Config[connectionAllowlistKey]; c.Name == externalSQLCapability && !configured {
+		return fmt.Errorf("manifest: tool %q external_sql capability requires allowlist_from config", toolID)
 	}
 	return nil
 }

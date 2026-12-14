@@ -756,6 +756,8 @@ type RequestInputSpec struct {
     Inputs         []RequestInputField                 `json:"inputs"`
     Preview        *RequestInputPreview                `json:"preview,omitempty"`
     SubmitLabel    string                              `json:"submit_label,omitempty"`
+    Autofill       bool                                `json:"autofill,omitempty"`
+    Presets        map[string]map[string]any           `json:"presets,omitempty"`
     SearchCatalogs map[string][]RequestInputSearchItem `json:"search_catalogs,omitempty"`
 }
 ```

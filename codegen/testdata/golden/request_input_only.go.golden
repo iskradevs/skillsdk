@@ -234,14 +234,16 @@ type RequestInputCallout struct {
 // the input fields the user must fill. Kind declares what the form is; set it
 // on every form.
 type RequestInputSpec struct {
-	Kind        string                  `json:"kind,omitempty"`
-	Title       string                  `json:"title,omitempty"`
-	Components  []RequestInputComponent `json:"components,omitempty"`
-	Callouts    []RequestInputCallout   `json:"callouts,omitempty"`
-	Steps       []RequestInputStep      `json:"steps,omitempty"`
-	Inputs      []RequestInputField     `json:"inputs"`
-	Preview     *RequestInputPreview    `json:"preview,omitempty"`
-	SubmitLabel string                  `json:"submit_label,omitempty"`
+	Kind        string                    `json:"kind,omitempty"`
+	Title       string                    `json:"title,omitempty"`
+	Components  []RequestInputComponent   `json:"components,omitempty"`
+	Callouts    []RequestInputCallout     `json:"callouts,omitempty"`
+	Steps       []RequestInputStep        `json:"steps,omitempty"`
+	Inputs      []RequestInputField       `json:"inputs"`
+	Preview     *RequestInputPreview      `json:"preview,omitempty"`
+	SubmitLabel string                    `json:"submit_label,omitempty"`
+	Autofill    bool                      `json:"autofill,omitempty"`
+	Presets     map[string]map[string]any `json:"presets,omitempty"`
 	// SearchCatalogs holds shared catalogs for searchable selects by id; a
 	// catalog is sent once and several fields may reference it.
 	SearchCatalogs map[string][]RequestInputSearchItem `json:"search_catalogs,omitempty"`

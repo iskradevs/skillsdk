@@ -59,6 +59,7 @@ var knownCaps = map[string]string{
 	"caldav":                "templates/caldav.tmpl",
 	"carddav":               "templates/carddav.tmpl",
 	"webdav":                "templates/webdav.tmpl",
+	"external_sql":          "templates/external_sql.tmpl",
 	"webhook_inbox":         "templates/webhook_inbox.tmpl",
 	"html_sanitize":         "templates/html_sanitize.tmpl",
 	"mcp":                   "templates/mcp.tmpl",

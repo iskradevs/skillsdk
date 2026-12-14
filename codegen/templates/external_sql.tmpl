@@ -1,0 +1,25 @@
+// external_sql
+
+// ExternalSQLArgs selects one saved connection by its server-issued instance
+// ID. Schema and Table narrow the catalog; Query describes a read request.
+type ExternalSQLArgs struct {
+	Op         string          `json:"op"`
+	InstanceID string          `json:"instance_id,omitempty"`
+	Schema     string          `json:"schema,omitempty"`
+	Table      string          `json:"table,omitempty"`
+	Query      json.RawMessage `json:"query,omitempty"`
+}
+
+// ExternalSQL performs list_connections, check_connection, catalog, or query.
+// Saved database credentials are resolved by the host.
+func ExternalSQL(args ExternalSQLArgs) (json.RawMessage, error) {
+	payload, err := json.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+	res, env := capInvoke("external_sql", payload)
+	if env != nil {
+		return nil, env
+	}
+	return res, nil
+}

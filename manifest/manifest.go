@@ -174,10 +174,12 @@ type ScenarioStep struct {
 
 // SettingsGroup is a single bundle settings group (see spec §1).
 type SettingsGroup struct {
-	Group    string   `yaml:"group"`
-	Title    string   `yaml:"title"`
-	Scopes   []string `yaml:"scopes"` // subset of {profile, org}
-	Required bool     `yaml:"required"`
+	Autofill        bool                      `yaml:"autofill,omitempty" json:"autofill,omitempty"`
+	AutofillPresets map[string]map[string]any `yaml:"autofill_presets,omitempty" json:"autofill_presets,omitempty"`
+	Group           string                    `yaml:"group"`
+	Title           string                    `yaml:"title"`
+	Scopes          []string                  `yaml:"scopes"` // subset of {profile, org}
+	Required        bool                      `yaml:"required"`
 	// KnowledgeMap marks this group as the bundle's connection for the
 	// knowledge-map feature (at most one group per bundle).
 	KnowledgeMap bool `yaml:"knowledge_map"`
